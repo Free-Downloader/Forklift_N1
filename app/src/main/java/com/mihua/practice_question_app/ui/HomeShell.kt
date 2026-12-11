@@ -5,7 +5,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -13,12 +16,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Sell
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Sell
-import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -40,7 +41,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.mihua.practice_question_app.data.AppStore
-import com.mihua.practice_question_app.data.SyncService
 import com.mihua.practice_question_app.ui.theme.AppBackground
 import com.mihua.practice_question_app.ui.theme.Teal
 import com.mihua.practice_question_app.ui.theme.TealSoft
@@ -55,21 +55,20 @@ private val destinations = listOf(
     Destination("刷题", Icons.Outlined.MenuBook, Icons.Filled.MenuBook),
     Destination("题目", Icons.Outlined.GridView, Icons.Filled.GridView),
     Destination("标签", Icons.Outlined.Sell, Icons.Filled.Sell),
-    Destination("同步", Icons.Outlined.Sync, Icons.Filled.Sync),
 )
 
 @Composable
-fun HomeShell(store: AppStore, sync: SyncService) {
+fun HomeShell(store: AppStore) {
     var index by rememberSaveable { mutableIntStateOf(0) }
     var selection by remember { mutableStateOf(emptySet<String>()) }
     var query by rememberSaveable { mutableStateOf("") }
     var answeredFilter by rememberSaveable { mutableStateOf("全部") }
-    var host by rememberSaveable { mutableStateOf("") }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val desktop = maxWidth >= 900.dp
         Scaffold(
             containerColor = AppBackground,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 if (!desktop) {
                     NavigationBar {
@@ -94,7 +93,14 @@ fun HomeShell(store: AppStore, sync: SyncService) {
                 }
             },
         ) { padding ->
-            Row(modifier = Modifier.padding(padding).fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .padding(padding)
+                    .consumeWindowInsets(
+                        if (desktop) WindowInsets(0, 0, 0, 0) else WindowInsets.navigationBars,
+                    )
+                    .fillMaxSize(),
+            ) {
                 if (desktop) {
                     NavigationRail(
                         header = {
@@ -146,7 +152,6 @@ fun HomeShell(store: AppStore, sync: SyncService) {
                             onOpen = { index = 0 },
                         )
                         2 -> TagsScreen(store = store, onOpen = { index = 0 })
-                        else -> SyncScreen(sync = sync, host = host, onHostChange = { host = it })
                     }
                 }
             }

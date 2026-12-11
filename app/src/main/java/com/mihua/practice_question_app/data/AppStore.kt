@@ -196,13 +196,6 @@ class AppStore(
         }
     }
 
-    suspend fun applySyncedState(json: JSONObject) {
-        _state.value = PracticeState.fromJson(json)
-        save()
-    }
-
-    suspend fun saveNow() = save()
-
     private fun touch(export: Boolean = false) {
         _state.update { it.copy(updatedAt = System.currentTimeMillis()) }
         scope.launch {

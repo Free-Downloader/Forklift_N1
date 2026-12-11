@@ -32,6 +32,8 @@ import com.mihua.practice_question_app.ui.theme.CardBorder
 
 val LocalAssetImages = staticCompositionLocalOf<AssetImages> { error("AssetImages 未提供") }
 
+private val MaxImageHeight = 200.dp
+
 @Composable
 fun ContentBlocks(
     blocks: List<ContentBlock>,
@@ -47,7 +49,7 @@ fun ContentBlocks(
                     Text(
                         text = block.text.orEmpty(),
                         style = textStyle,
-                        modifier = Modifier.padding(bottom = 10.dp),
+                        modifier = Modifier.padding(bottom = 6.dp),
                     )
                 }
             }
@@ -64,12 +66,15 @@ private fun ImageBlock(block: ContentBlock) {
     }
     val originalWidth = block.width ?: 320.0
     val originalHeight = block.height ?: 240.0
-    BoxWithConstraints(modifier = Modifier.padding(bottom = 14.dp)) {
-        val width = minOf(originalWidth.dp, 520.dp, maxWidth)
+    BoxWithConstraints(modifier = Modifier.padding(bottom = 8.dp)) {
+        val ratio = (originalHeight / originalWidth).toFloat()
+        val fitWidth = minOf(originalWidth.dp, 520.dp, maxWidth)
+        val fitHeight = fitWidth * ratio
+        val width = if (fitHeight > MaxImageHeight) MaxImageHeight / ratio else fitWidth
         Box(
             modifier = Modifier
                 .width(width)
-                .height(width * (originalHeight / originalWidth).toFloat())
+                .height(width * ratio)
                 .clip(RoundedCornerShape(10.dp))
                 .background(Color.White)
                 .border(1.dp, CardBorder, RoundedCornerShape(10.dp)),

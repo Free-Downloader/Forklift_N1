@@ -28,17 +28,18 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material.icons.outlined.AllInclusive
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.LabelOff
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -63,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.mihua.practice_question_app.data.AppStore
 import com.mihua.practice_question_app.data.PracticeTag
@@ -107,7 +109,7 @@ fun TagsScreen(store: AppStore, onOpen: () -> Unit) {
             LazyColumn(
                 modifier = Modifier.widthIn(max = 900.dp).fillMaxSize(),
                 contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item {
                     Card(
@@ -177,19 +179,68 @@ fun TagsScreen(store: AppStore, onOpen: () -> Unit) {
                 }
 
                 item {
-                    ListItem(
-                        headlineContent = { Text("未打标签") },
-                        supportingContent = { Text("$untagged 题") },
-                        leadingContent = { Icon(Icons.Outlined.LabelOff, contentDescription = null) },
-                        trailingContent = { Icon(Icons.Filled.PlayArrow, contentDescription = null) },
-                        colors = ListItemDefaults.colors(containerColor = Color.White),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                store.setFilter(untagged = true)
-                                onOpen()
-                            },
+                    TagRow(
+                        name = "全部",
+                        supporting = "${store.questions.size} 题",
+                        icon = Icons.Outlined.AllInclusive,
+                        onClick = {
+                            store.setFilter(tagIds = emptySet(), untagged = false)
+                            onOpen()
+                        },
                     )
+                }
+
+                item {
+                    TagRow(
+                        name = "未打标签",
+                        supporting = "$untagged 题",
+                        icon = Icons.Outlined.LabelOff,
+                        onClick = {
+                            store.setFilter(untagged = true)
+                            onOpen()
+                        },
+                    )
+                }
+
+                items(tags, key = { it.id }) { tag ->
+                    val count = remember(state, tag.id) {
+                        store.questions.count { store.tagsFor(state, it.number).contains(tag.id) }
+                    }
+                    TagRow(
+                        name = tag.name,
+                        supporting = "$count 题 · ${tag.name}.docx",
+                        icon = Icons.Outlined.Sell,
+                        onClick = {
+                            store.setFilter(tagIds = setOf(tag.id))
+                            onOpen()
+                        },
+                    ) {
+                        var expanded by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(onClick = { expanded = true }) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = "更多操作")
+                            }
+                            DropdownMenu(
+                                expanded = expanded,
+                                onDismissRequest = { expanded = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("重命名") },
+                                    onClick = {
+                                        expanded = false
+                                        renaming = tag
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("删除标签") },
+                                    onClick = {
+                                        expanded = false
+                                        deleting = tag
+                                    },
+                                )
+                            }
+                        }
+                    }
                 }
 
                 if (tags.isEmpty()) {
@@ -198,64 +249,9 @@ fun TagsScreen(store: AppStore, onOpen: () -> Unit) {
                             text = "还没有标签，点击“创建标签”开始整理。",
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(30.dp),
+                                .padding(18.dp),
                         )
                     }
-                }
-
-                items(tags, key = { it.id }) { tag ->
-                    val count = remember(state, tag.id) {
-                        store.questions.count { store.tagsFor(state, it.number).contains(tag.id) }
-                    }
-                    ListItem(
-                        headlineContent = { Text(tag.name) },
-                        supportingContent = { Text("$count 题 · ${tag.name}.docx") },
-                        leadingContent = {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(TealSoft),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Outlined.Sell, contentDescription = null, tint = Teal)
-                            }
-                        },
-                        trailingContent = {
-                            var expanded by remember { mutableStateOf(false) }
-                            Box {
-                                IconButton(onClick = { expanded = true }) {
-                                    Icon(Icons.Filled.MoreVert, contentDescription = "更多操作")
-                                }
-                                DropdownMenu(
-                                    expanded = expanded,
-                                    onDismissRequest = { expanded = false },
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text("重命名") },
-                                        onClick = {
-                                            expanded = false
-                                            renaming = tag
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("删除标签") },
-                                        onClick = {
-                                            expanded = false
-                                            deleting = tag
-                                        },
-                                    )
-                                }
-                            }
-                        },
-                        colors = ListItemDefaults.colors(containerColor = Color.White),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                store.setFilter(tagIds = setOf(tag.id))
-                                onOpen()
-                            },
-                    )
                 }
             }
         }
@@ -308,4 +304,39 @@ fun TagsScreen(store: AppStore, onOpen: () -> Unit) {
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
         )
     }
+}
+
+@Composable
+private fun TagRow(
+    name: String,
+    supporting: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    actions: @Composable (() -> Unit)? = null,
+) {
+    ListItem(
+        headlineContent = { Text(name) },
+        supportingContent = { Text(supporting) },
+        leadingContent = {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(TealSoft),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = Teal)
+            }
+        },
+        trailingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                actions?.invoke()
+                Icon(Icons.Filled.PlayArrow, contentDescription = null)
+            }
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.White),
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+    )
 }

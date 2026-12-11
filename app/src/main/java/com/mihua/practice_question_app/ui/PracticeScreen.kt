@@ -2,6 +2,7 @@ package com.mihua.practice_question_app.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,28 +26,24 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.FilterAltOff
-import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -56,8 +53,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -75,7 +70,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -104,6 +98,8 @@ import com.mihua.practice_question_app.ui.theme.Warning
 import com.mihua.practice_question_app.ui.theme.WarningSoft
 import kotlinx.coroutines.launch
 
+private val TagAreaMaxHeight = 110.dp
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PracticeScreen(
@@ -116,11 +112,12 @@ fun PracticeScreen(
     val question = remember(state, list) { store.currentQuestion(state) }
     val index = remember(state, list) { store.currentIndex(state) }
     val compact = LocalConfiguration.current.screenWidthDp < 600
+    val screenHeight = LocalConfiguration.current.screenHeightDp
     val scrollState = rememberScrollState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var showFilter by remember { mutableStateOf(false) }
-    var showJump by remember { mutableStateOf(false) }
+    var showNumbers by remember { mutableStateOf(false) }
     var showNewTag by remember { mutableStateOf(false) }
 
     LaunchedEffect(question?.number) {
@@ -129,29 +126,6 @@ fun PracticeScreen(
     }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("叉车 N1 刷题", fontSize = if (compact) 17.sp else 19.sp)
-                        Text(
-                            text = "已答 ${store.answeredCount(state)} / ${list.size}",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { showFilter = true }) {
-                        Icon(Icons.Filled.Tune, contentDescription = "选择题库范围")
-                    }
-                    IconButton(onClick = { showJump = true }) {
-                        Icon(Icons.Outlined.PushPin, contentDescription = "跳转题号")
-                    }
-                    Spacer(Modifier.width(if (compact) 2.dp else 8.dp))
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = AppBackground),
-            )
-        },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         containerColor = AppBackground,
     ) { padding ->
@@ -186,43 +160,29 @@ fun PracticeScreen(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .verticalScroll(scrollState)
-                            .padding(
-                                start = if (compact) 10.dp else 18.dp,
-                                end = if (compact) 10.dp else 18.dp,
-                                top = 2.dp,
-                                bottom = if (compact) 12.dp else 24.dp,
-                            ),
+                            .verticalScroll(scrollState),
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "原题号 ${question.number}",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = Teal,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            TypeBadge(question.type)
-                            Spacer(Modifier.weight(1f))
-                            Text(
-                                text = "${index + 1} / ${list.size}",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
+                        QuestionHeader(
+                            question = question,
+                            index = index,
+                            total = list.size,
+                            onFilter = { showFilter = true },
+                            onNumbers = { showNumbers = true },
+                        )
 
                         TagSelector(
                             store = store,
                             state = state,
                             question = question,
-                            compact = compact,
                             onNewTag = { showNewTag = true },
                         )
-                        Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
+                        Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
 
                         Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = if (compact) 10.dp else 16.dp),
+                            shape = RoundedCornerShape(12.dp),
                             colors = CardDefaults.cardColors(containerColor = Color.White),
                             border = BorderStroke(1.dp, CardBorder),
                             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
@@ -230,103 +190,106 @@ fun PracticeScreen(
                             ContentBlocks(
                                 blocks = question.stem,
                                 textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                    fontSize = if (compact) 16.sp else 18.sp,
-                                    lineHeight = if (compact) 22.sp else 29.sp,
+                                    fontSize = if (compact) 15.sp else 17.sp,
+                                    lineHeight = if (compact) 21.sp else 27.sp,
                                 ),
-                                modifier = Modifier.padding(if (compact) 12.dp else 20.dp),
+                                modifier = Modifier.padding(if (compact) 10.dp else 16.dp),
                             )
                         }
-                        Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
+                        Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
 
-                        if (question.isMultiple && !answered) {
-                            Text(
-                                text = "多选题：选择所有正确答案后提交",
-                                fontSize = if (compact) 12.sp else 14.sp,
-                                color = TextMuted,
-                                modifier = Modifier.padding(bottom = 6.dp),
-                            )
-                        }
-
-                        question.displayOptions.forEach { option ->
-                            OptionCard(
-                                option = option,
-                                compact = compact,
-                                selected = if (answered) {
-                                    answer!!.selected.contains(option.key)
-                                } else {
-                                    selection.contains(option.key)
-                                },
-                                correct = answered && question.correctKeys.contains(option.key),
-                                wrong = answered &&
-                                    answer!!.selected.contains(option.key) &&
-                                    !question.correctKeys.contains(option.key),
-                                onClick = if (answered) {
-                                    null
-                                } else {
-                                    {
-                                        if (question.isMultiple) {
-                                            onSelectionChange(
-                                                if (selection.contains(option.key)) {
-                                                    selection - option.key
-                                                } else {
-                                                    selection + option.key
-                                                },
-                                            )
-                                        } else {
-                                            store.submitAnswer(question.number, setOf(option.key))
-                                        }
-                                    }
-                                },
-                            )
-                        }
-
-                        if (question.isMultiple && !answered) {
-                            Spacer(Modifier.height(4.dp))
-                            Button(
-                                onClick = { store.submitAnswer(question.number, selection) },
-                                enabled = selection.isNotEmpty(),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Icon(Icons.Filled.Check, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
+                        Column(modifier = Modifier.padding(horizontal = if (compact) 10.dp else 16.dp)) {
+                            if (question.isMultiple && !answered) {
                                 Text(
-                                    if (selection.isEmpty()) {
-                                        "提交答案"
+                                    text = "多选题：选择所有正确答案后提交",
+                                    fontSize = if (compact) 12.sp else 13.sp,
+                                    color = TextMuted,
+                                    modifier = Modifier.padding(bottom = 5.dp),
+                                )
+                            }
+
+                            question.displayOptions.forEach { option ->
+                                OptionCard(
+                                    option = option,
+                                    compact = compact,
+                                    selected = if (answered) {
+                                        answer!!.selected.contains(option.key)
                                     } else {
-                                        "提交答案（已选 ${selection.size} 项）"
+                                        selection.contains(option.key)
+                                    },
+                                    correct = answered && question.correctKeys.contains(option.key),
+                                    wrong = answered &&
+                                        answer!!.selected.contains(option.key) &&
+                                        !question.correctKeys.contains(option.key),
+                                    onClick = if (answered) {
+                                        null
+                                    } else {
+                                        {
+                                            if (question.isMultiple) {
+                                                onSelectionChange(
+                                                    if (selection.contains(option.key)) {
+                                                        selection - option.key
+                                                    } else {
+                                                        selection + option.key
+                                                    },
+                                                )
+                                            } else {
+                                                store.submitAnswer(question.number, setOf(option.key))
+                                            }
+                                        }
                                     },
                                 )
                             }
-                        }
 
-                        if (answered) {
-                            Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(containerColor = Color.White),
-                                border = BorderStroke(1.dp, CardBorder),
-                                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(if (compact) 12.dp else 18.dp),
+                            if (question.isMultiple && !answered) {
+                                Spacer(Modifier.height(2.dp))
+                                Button(
+                                    onClick = { store.submitAnswer(question.number, selection) },
+                                    enabled = selection.isNotEmpty(),
+                                    modifier = Modifier.fillMaxWidth(),
                                 ) {
+                                    Icon(Icons.Filled.Check, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = "解析",
-                                        color = TextSecondary,
-                                        fontWeight = FontWeight.Bold,
+                                        if (selection.isEmpty()) {
+                                            "提交答案"
+                                        } else {
+                                            "提交答案（已选 ${selection.size} 项）"
+                                        },
                                     )
-                                    Spacer(Modifier.height(6.dp))
-                                    if (question.explanation.isNotEmpty()) {
-                                        ContentBlocks(
-                                            blocks = question.explanation,
-                                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                                fontSize = if (compact) 14.sp else 16.sp,
-                                                lineHeight = if (compact) 20.sp else 26.sp,
-                                            ),
+                                }
+                            }
+
+                            if (answered) {
+                                Spacer(Modifier.height(if (compact) 6.dp else 12.dp))
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                                    border = BorderStroke(1.dp, CardBorder),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(if (compact) 10.dp else 16.dp),
+                                    ) {
+                                        Text(
+                                            text = "解析",
+                                            color = TextSecondary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = if (compact) 13.sp else 15.sp,
                                         )
-                                    } else {
-                                        Text("本题没有解析。", color = TextMuted)
+                                        Spacer(Modifier.height(4.dp))
+                                        if (question.explanation.isNotEmpty()) {
+                                            ContentBlocks(
+                                                blocks = question.explanation,
+                                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontSize = if (compact) 13.sp else 15.sp,
+                                                    lineHeight = if (compact) 19.sp else 24.sp,
+                                                ),
+                                            )
+                                        } else {
+                                            Text("本题没有解析。", color = TextMuted)
+                                        }
                                     }
                                 }
                             }
@@ -347,8 +310,8 @@ fun PracticeScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(
-                                    horizontal = if (compact) 10.dp else 18.dp,
-                                    vertical = if (compact) 7.dp else 10.dp,
+                                    horizontal = if (compact) 10.dp else 16.dp,
+                                    vertical = if (compact) 5.dp else 8.dp,
                                 ),
                         ) {
                             OutlinedButton(
@@ -356,14 +319,14 @@ fun PracticeScreen(
                                 enabled = index > 0,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = if (compact) 42.dp else 48.dp),
+                                    .heightIn(min = if (compact) 38.dp else 46.dp),
                             ) {
                                 Icon(
                                     Icons.Filled.ArrowBack,
                                     contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(18.dp),
                                 )
-                                Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(6.dp))
                                 Text("上一题")
                             }
                             Spacer(Modifier.width(if (compact) 10.dp else 14.dp))
@@ -372,14 +335,14 @@ fun PracticeScreen(
                                 enabled = index < list.lastIndex,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = if (compact) 42.dp else 48.dp),
+                                    .heightIn(min = if (compact) 38.dp else 46.dp),
                             ) {
                                 Icon(
                                     Icons.Filled.ArrowForward,
                                     contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(18.dp),
                                 )
-                                Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(6.dp))
                                 Text("下一题")
                             }
                         }
@@ -393,24 +356,36 @@ fun PracticeScreen(
         QuestionFilterSheet(store = store, onDismiss = { showFilter = false })
     }
 
-    if (showJump) {
-        NumberDialog(
-            title = "跳转到原题号",
-            label = "原题号",
-            hint = "例如：125",
-            confirmText = "跳转",
-            onDismiss = { showJump = false },
-            onConfirm = { number ->
-                showJump = false
-                if (number != null) {
-                    if (store.filteredQuestions(store.state.value).any { it.number == number }) {
-                        store.setCurrent(number)
-                    } else {
-                        scope.launch { snackbarHostState.showSnackbar("该题不在当前筛选范围内") }
-                    }
+    if (showNumbers) {
+        ModalBottomSheet(
+            onDismissRequest = { showNumbers = false },
+            containerColor = Color.White,
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("全部题号", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.weight(1f))
+                    AnswerLegend(questions = list, state = state)
                 }
-            },
-        )
+                QuestionNumberGrid(
+                    questions = list,
+                    state = state,
+                    currentNumber = state.currentNumber,
+                    onSelect = { number ->
+                        store.setCurrent(number)
+                        showNumbers = false
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = (screenHeight * 0.62).dp),
+                )
+            }
+        }
     }
 
     if (showNewTag && question != null) {
@@ -433,65 +408,121 @@ fun PracticeScreen(
     }
 }
 
+@Composable
+private fun QuestionHeader(
+    question: Question,
+    index: Int,
+    total: Int,
+    onFilter: () -> Unit,
+    onNumbers: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 4.dp, top = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "原题号 ${question.number}",
+            fontSize = 15.sp,
+            color = Teal,
+            fontWeight = FontWeight.Bold,
+        )
+        Spacer(Modifier.width(6.dp))
+        TypeBadge(question.type)
+        Spacer(Modifier.weight(1f))
+        Text(
+            text = "${index + 1} / $total",
+            fontSize = 12.sp,
+            color = TextMuted,
+        )
+        IconButton(onClick = onFilter, modifier = Modifier.size(34.dp)) {
+            Icon(
+                imageVector = Icons.Filled.Tune,
+                contentDescription = "选择题库范围",
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        IconButton(onClick = onNumbers, modifier = Modifier.size(34.dp)) {
+            Icon(
+                imageVector = Icons.Filled.GridView,
+                contentDescription = "全部题号",
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TagSelector(
     store: AppStore,
     state: PracticeState,
     question: Question,
-    compact: Boolean,
     onNewTag: () -> Unit,
 ) {
     val assigned = store.tagsFor(state, question.number)
-    Row {
-        Text(
-            text = "标签",
-            style = MaterialTheme.typography.bodySmall,
-            color = TextMuted,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(top = 7.dp),
-        )
-        Spacer(Modifier.width(8.dp))
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = TagAreaMaxHeight)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+    ) {
         FlowRow(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             store.tags(state).forEach { tag ->
                 val selected = assigned.contains(tag.id)
-                FilterChip(
+                TagChip(
+                    label = tag.name,
                     selected = selected,
                     onClick = { store.setTag(question.number, tag.id, !selected) },
-                    label = { Text(tag.name, fontSize = if (compact) 12.sp else 14.sp) },
-                    leadingIcon = if (selected) {
-                        { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(17.dp)) }
-                    } else {
-                        null
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = Color.White,
-                        labelColor = TextMuted,
-                        selectedContainerColor = TealSoft,
-                        selectedLabelColor = Teal,
-                        iconColor = Teal,
-                        selectedLeadingIconColor = Teal,
-                    ),
-                    border = BorderStroke(1.dp, if (selected) Teal else SlateBorder),
                 )
             }
-            AssistChip(
-                onClick = onNewTag,
-                label = { Text("新建", fontSize = if (compact) 12.sp else 14.sp) },
-                leadingIcon = {
-                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(17.dp))
+            TagChip(label = "+ 新建", selected = false, accent = true, onClick = onNewTag)
+        }
+    }
+}
+
+@Composable
+private fun TagChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    accent: Boolean = false,
+) {
+    val highlighted = selected || accent
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(
+                when {
+                    selected -> TealSoft
+                    accent -> TealTint
+                    else -> Color.White
                 },
-                colors = AssistChipDefaults.assistChipColors(
-                    containerColor = TealTint,
-                    labelColor = Teal,
-                    leadingIconContentColor = Teal,
-                ),
-                border = BorderStroke(1.dp, TealBorder),
-            )        }
+            )
+            .border(
+                width = 1.dp,
+                color = when {
+                    selected -> Teal
+                    accent -> TealBorder
+                    else -> SlateBorder
+                },
+                shape = shape,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = if (highlighted) Teal else TextMuted,
+            maxLines = 1,
+        )
     }
 }
 
@@ -516,12 +547,12 @@ private fun OptionCard(
         selected -> TealTint
         else -> Color.White
     }
-    val shape = RoundedCornerShape(if (compact) 10.dp else 13.dp)
+    val shape = RoundedCornerShape(if (compact) 9.dp else 12.dp)
     val blocks = option.images + option.extra
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = if (compact) 6.dp else 10.dp)
+            .padding(bottom = if (compact) 5.dp else 8.dp)
             .clickable(enabled = onClick != null) { onClick?.invoke() },
         shape = shape,
         colors = CardDefaults.cardColors(containerColor = container),
@@ -530,37 +561,37 @@ private fun OptionCard(
     ) {
         Row(
             modifier = Modifier.padding(
-                horizontal = if (compact) 10.dp else 16.dp,
-                vertical = if (compact) 8.dp else 13.dp,
+                horizontal = if (compact) 9.dp else 14.dp,
+                vertical = if (compact) 6.dp else 11.dp,
             ),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .size(if (compact) 26.dp else 32.dp)
+                    .size(if (compact) 24.dp else 30.dp)
                     .clip(CircleShape)
                     .background(if (selected || correct || wrong) color else ChipFill),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = option.key,
-                    fontSize = if (option.key.length > 1) 11.sp else if (compact) 13.sp else 15.sp,
+                    fontSize = if (option.key.length > 1) 10.sp else if (compact) 12.sp else 14.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (selected || correct || wrong) Color.White else TextSecondary,
                 )
             }
-            Spacer(Modifier.width(if (compact) 9.dp else 13.dp))
+            Spacer(Modifier.width(if (compact) 8.dp else 12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
                 Text(
                     text = option.text,
-                    fontSize = if (compact) 15.sp else 17.sp,
-                    lineHeight = if (compact) 20.sp else 26.sp,
+                    fontSize = if (compact) 14.sp else 16.sp,
+                    lineHeight = if (compact) 19.sp else 24.sp,
                 )
                 if (blocks.isNotEmpty()) {
                     ContentBlocks(
                         blocks = blocks,
                         textStyle = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(top = if (compact) 6.dp else 10.dp),
+                        modifier = Modifier.padding(top = if (compact) 5.dp else 9.dp),
                     )
                 }
             }
@@ -570,7 +601,7 @@ private fun OptionCard(
                     imageVector = if (correct) Icons.Filled.CheckCircle else Icons.Filled.Cancel,
                     contentDescription = null,
                     tint = color,
-                    modifier = Modifier.size(if (compact) 20.dp else 24.dp),
+                    modifier = Modifier.size(if (compact) 19.dp else 23.dp),
                 )
             }
         }
@@ -590,8 +621,8 @@ private fun AnswerSummary(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
-                    horizontal = if (compact) 12.dp else 18.dp,
-                    vertical = if (compact) 7.dp else 10.dp,
+                    horizontal = if (compact) 12.dp else 16.dp,
+                    vertical = if (compact) 4.dp else 8.dp,
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -599,7 +630,7 @@ private fun AnswerSummary(
                 imageVector = if (correct) Icons.Filled.CheckCircle else Icons.Filled.Info,
                 contentDescription = null,
                 tint = color,
-                modifier = Modifier.size(if (compact) 20.dp else 24.dp),
+                modifier = Modifier.size(if (compact) 19.dp else 23.dp),
             )
             Spacer(Modifier.width(8.dp))
             Text(
@@ -612,7 +643,7 @@ private fun AnswerSummary(
                     ) {
                         append(if (correct) "回答正确  " else "正确答案  ")
                     }
-                    withStyle(SpanStyle(fontSize = if (compact) 17.sp else 19.sp)) {
+                    withStyle(SpanStyle(fontSize = if (compact) 16.sp else 18.sp)) {
                         append(answer)
                     }
                 },
@@ -624,7 +655,7 @@ private fun AnswerSummary(
             )
             TextButton(
                 onClick = onRetry,
-                modifier = Modifier.heightIn(min = if (compact) 36.dp else 40.dp),
+                modifier = Modifier.heightIn(min = if (compact) 32.dp else 38.dp),
             ) {
                 Text("重新作答")
             }
@@ -638,46 +669,10 @@ private fun TypeBadge(type: String) {
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))
             .background(BadgeFill)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .padding(horizontal = 7.dp, vertical = 2.dp),
     ) {
         Text(text = type, fontSize = 11.sp, color = Teal)
     }
-}
-
-@Composable
-private fun NumberDialog(
-    title: String,
-    label: String,
-    hint: String,
-    confirmText: String,
-    onDismiss: () -> Unit,
-    onConfirm: (Int?) -> Unit,
-) {
-    var text by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                label = { Text(label) },
-                placeholder = { Text(hint) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                keyboardActions = KeyboardActions(onDone = { onConfirm(text.trim().toIntOrNull()) }),
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = Color.White,
-                    unfocusedContainerColor = Color.White,
-                ),
-            )
-        },
-        confirmButton = {
-            Button(onClick = { onConfirm(text.trim().toIntOrNull()) }) { Text(confirmText) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
 }
 
 @Composable

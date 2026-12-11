@@ -13,7 +13,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,7 +28,6 @@ import com.mihua.practice_question_app.data.AppStore
 import com.mihua.practice_question_app.data.AssetImages
 import com.mihua.practice_question_app.data.DocxExporter
 import com.mihua.practice_question_app.data.QuestionRepository
-import com.mihua.practice_question_app.data.SyncService
 import com.mihua.practice_question_app.ui.HomeShell
 import com.mihua.practice_question_app.ui.LocalAssetImages
 import com.mihua.practice_question_app.ui.theme.叉车N1刷题Theme
@@ -69,12 +67,8 @@ private fun AppRoot(images: AssetImages) {
         store == null -> Message("正在加载题库…", loading = true)
         else -> {
             val current = store!!
-            val sync = remember(current) { SyncService(current) }
-            DisposableEffect(sync) {
-                onDispose { sync.dispose() }
-            }
             CompositionLocalProvider(LocalAssetImages provides images) {
-                HomeShell(store = current, sync = sync)
+                HomeShell(store = current)
             }
         }
     }
