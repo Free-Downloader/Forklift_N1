@@ -72,9 +72,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mihua.practice_question_app.data.AppStore
+import com.mihua.practice_question_app.data.ContentBlock
 import com.mihua.practice_question_app.data.PracticeState
 import com.mihua.practice_question_app.data.Question
 import com.mihua.practice_question_app.data.QuestionOption
@@ -97,8 +99,6 @@ import com.mihua.practice_question_app.ui.theme.TextSecondary
 import com.mihua.practice_question_app.ui.theme.Warning
 import com.mihua.practice_question_app.ui.theme.WarningSoft
 import kotlinx.coroutines.launch
-
-private val TagAreaMaxHeight = 110.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -155,6 +155,13 @@ fun PracticeScreen(
                 val answer = store.answerFor(state, question.number)
                 val answered = answer != null
                 val correct = answered && answer!!.selected == question.correctKeys
+                val optionImageHeight = optionImageMaxHeight(
+                    screenHeightDp = screenHeight,
+                    compact = compact,
+                    imageOptions = question.displayOptions.count { option ->
+                        option.images.isNotEmpty() || option.extra.any(ContentBlock::isImage)
+                    },
+                )
 
                 Column(modifier = Modifier.widthIn(max = 860.dp).fillMaxSize()) {
                     Column(
@@ -178,24 +185,7 @@ fun PracticeScreen(
                         )
                         Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
 
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = if (compact) 10.dp else 16.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                            border = BorderStroke(1.dp, CardBorder),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                        ) {
-                            ContentBlocks(
-                                blocks = question.stem,
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                    fontSize = if (compact) 15.sp else 17.sp,
-                                    lineHeight = if (compact) 21.sp else 27.sp,
-                                ),
-                                modifier = Modifier.padding(if (compact) 10.dp else 16.dp),
-                            )
-                        }
+                        QuestionStemCard(stem = question.stem, compact = compact)
                         Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
 
                         Column(modifier = Modifier.padding(horizontal = if (compact) 10.dp else 16.dp)) {
@@ -221,6 +211,7 @@ fun PracticeScreen(
                                     wrong = answered &&
                                         answer!!.selected.contains(option.key) &&
                                         !question.correctKeys.contains(option.key),
+                                    imageMaxHeight = optionImageHeight,
                                     onClick = if (answered) {
                                         null
                                     } else {
@@ -453,6 +444,28 @@ private fun QuestionHeader(
     }
 }
 
+@Composable
+internal fun QuestionStemCard(stem: List<ContentBlock>, compact: Boolean) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = if (compact) 10.dp else 16.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        border = BorderStroke(1.dp, CardBorder),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        ContentBlocks(
+            blocks = stem,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = if (compact) 15.sp else 17.sp,
+                lineHeight = if (compact) 21.sp else 27.sp,
+            ),
+            modifier = Modifier.padding(if (compact) 10.dp else 16.dp),
+        )
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TagSelector(
@@ -462,27 +475,22 @@ private fun TagSelector(
     onNewTag: () -> Unit,
 ) {
     val assigned = store.tagsFor(state, question.number)
-    Box(
+    FlowRow(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = TagAreaMaxHeight)
-            .verticalScroll(rememberScrollState())
             .padding(horizontal = 10.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            store.tags(state).forEach { tag ->
-                val selected = assigned.contains(tag.id)
-                TagChip(
-                    label = tag.name,
-                    selected = selected,
-                    onClick = { store.setTag(question.number, tag.id, !selected) },
-                )
-            }
-            TagChip(label = "+ 新建", selected = false, accent = true, onClick = onNewTag)
+        store.tags(state).forEach { tag ->
+            val selected = assigned.contains(tag.id)
+            TagChip(
+                label = tag.name,
+                selected = selected,
+                onClick = { store.setTag(question.number, tag.id, !selected) },
+            )
         }
+        TagChip(label = "+ 新建", selected = false, accent = true, onClick = onNewTag)
     }
 }
 
@@ -527,12 +535,13 @@ private fun TagChip(
 }
 
 @Composable
-private fun OptionCard(
+internal fun OptionCard(
     option: QuestionOption,
     compact: Boolean,
     selected: Boolean,
     correct: Boolean,
     wrong: Boolean,
+    imageMaxHeight: Dp,
     onClick: (() -> Unit)?,
 ) {
     val color = when {
@@ -582,16 +591,19 @@ private fun OptionCard(
             }
             Spacer(Modifier.width(if (compact) 8.dp else 12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = option.text,
-                    fontSize = if (compact) 14.sp else 16.sp,
-                    lineHeight = if (compact) 19.sp else 24.sp,
-                )
+                if (option.text.isNotBlank()) {
+                    Text(
+                        text = option.text,
+                        fontSize = if (compact) 14.sp else 16.sp,
+                        lineHeight = if (compact) 19.sp else 24.sp,
+                    )
+                }
                 if (blocks.isNotEmpty()) {
                     ContentBlocks(
                         blocks = blocks,
                         textStyle = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(top = if (compact) 5.dp else 9.dp),
+                        maxImageHeight = imageMaxHeight,
                     )
                 }
             }
@@ -664,7 +676,7 @@ private fun AnswerSummary(
 }
 
 @Composable
-private fun TypeBadge(type: String) {
+internal fun TypeBadge(type: String) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))

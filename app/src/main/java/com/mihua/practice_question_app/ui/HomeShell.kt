@@ -15,10 +15,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Quiz
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -55,6 +57,7 @@ private val destinations = listOf(
     Destination("刷题", Icons.Outlined.MenuBook, Icons.Filled.MenuBook),
     Destination("题目", Icons.Outlined.GridView, Icons.Filled.GridView),
     Destination("标签", Icons.Outlined.Sell, Icons.Filled.Sell),
+    Destination("考试", Icons.Outlined.Quiz, Icons.Filled.Quiz),
 )
 
 @Composable
@@ -152,6 +155,7 @@ fun HomeShell(store: AppStore) {
                             onOpen = { index = 0 },
                         )
                         2 -> TagsScreen(store = store, onOpen = { index = 0 })
+                        3 -> ExamScreen(store = store)
                     }
                 }
             }

@@ -14,8 +14,8 @@ android {
         minSdk = 36
         targetSdk = 37
         // 必须高于 Flutter 版 (2.0.1+3)，否则无法覆盖安装
-        versionCode = 5
-        versionName = "2.2.0"
+        versionCode = 6
+        versionName = "2.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -24,10 +24,6 @@ android {
         release {
             // 与旧版 Flutter 发行版保持同一签名（debug keystore），否则无法覆盖安装
             signingConfig = signingConfigs.getByName("debug")
-            optimization {
-                enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
-            }
         }
     }
     compileOptions {
