@@ -24,6 +24,10 @@ android {
         release {
             // 与旧版 Flutter 发行版保持同一签名（debug keystore），否则无法覆盖安装
             signingConfig = signingConfigs.getByName("debug")
+            optimization {
+                enable = true
+                packageScope = setOf("androidx.**")
+            }
         }
     }
     compileOptions {

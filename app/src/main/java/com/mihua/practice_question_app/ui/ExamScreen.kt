@@ -49,10 +49,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -83,45 +87,90 @@ import com.mihua.practice_question_app.ui.theme.TextSecondary
 import com.mihua.practice_question_app.ui.theme.Warning
 import com.mihua.practice_question_app.ui.theme.WarningSoft
 
-@Composable
-fun ExamScreen(store: AppStore) {
-    val byNumber = remember(store) { store.questions.associateBy { it.number } }
-    val available = remember(store) { store.questions.groupingBy { it.type }.eachCount() }
-    var saved by rememberSaveable { mutableStateOf("") }
-    var index by rememberSaveable { mutableIntStateOf(0) }
-    var reviewing by rememberSaveable { mutableStateOf(false) }
+/**
+ * 考试状态放在 HomeShell 这一层，切换底部导航时不会被销毁；考试进行中切走由 HomeShell 弹窗确认。
+ */
+@Stable
+internal class ExamController(
+    initialSaved: String = "",
+    initialIndex: Int = 0,
+    initialReviewing: Boolean = false,
+) {
+    var saved by mutableStateOf(initialSaved)
+        private set
+    var index by mutableIntStateOf(initialIndex)
+        private set
+    var reviewing by mutableStateOf(initialReviewing)
+        private set
 
-    val session = remember(saved) { if (saved.isEmpty()) null else ExamSession.fromJson(saved) }
-    val paper = remember(session, byNumber) { session?.numbers?.mapNotNull { byNumber[it] }.orEmpty() }
+    val session: ExamSession? by derivedStateOf {
+        if (saved.isEmpty()) null else ExamSession.fromJson(saved)
+    }
 
-    val restart = {
-        saved = ExamSession(Exam.buildPaper(store.questions).map { it.number }).toJson()
+    val inProgress: Boolean by derivedStateOf { session?.submitted == false }
+
+    fun start(questions: List<Question>) {
+        saved = ExamSession(Exam.buildPaper(questions).map { it.number }).toJson()
         index = 0
         reviewing = false
     }
 
+    fun select(number: Int, keys: Set<String>) {
+        session?.let { saved = it.withSelection(number, keys).toJson() }
+    }
+
+    fun submit() {
+        session?.let { saved = it.copy(submitted = true).toJson() }
+    }
+
+    fun goTo(position: Int) {
+        index = position
+    }
+
+    fun openReview() {
+        reviewing = true
+    }
+
+    fun closeReview() {
+        reviewing = false
+    }
+}
+
+internal val ExamControllerSaver: Saver<ExamController, Any> = listSaver(
+    save = { listOf(it.saved, it.index, it.reviewing) },
+    restore = { ExamController(it[0] as String, it[1] as Int, it[2] as Boolean) },
+)
+
+@Composable
+internal fun ExamScreen(store: AppStore, controller: ExamController) {
+    val byNumber = remember(store) { store.questions.associateBy { it.number } }
+    val available = remember(store) { store.questions.groupingBy { it.type }.eachCount() }
+    val session = controller.session
+    val paper = remember(session, byNumber) { session?.numbers?.mapNotNull { byNumber[it] }.orEmpty() }
+
     when {
-        session == null || paper.isEmpty() -> ExamIntro(available = available, onStart = restart)
-        reviewing -> ExamReview(
+        session == null || paper.isEmpty() -> ExamIntro(
+            available = available,
+            onStart = { controller.start(store.questions) },
+        )
+        controller.reviewing -> ExamReview(
             paper = paper,
             session = session,
-            onBack = { reviewing = false },
+            onBack = controller::closeReview,
         )
         session.submitted -> ExamResult(
             paper = paper,
             session = session,
-            onReview = { reviewing = true },
-            onRetake = restart,
+            onReview = controller::openReview,
+            onRetake = { controller.start(store.questions) },
         )
         else -> ExamAnswering(
             paper = paper,
             session = session,
-            index = index.coerceIn(0, paper.lastIndex),
-            onIndexChange = { index = it },
-            onSelect = { number, keys ->
-                saved = session.withSelection(number, keys).toJson()
-            },
-            onSubmit = { saved = session.copy(submitted = true).toJson() },
+            index = controller.index.coerceIn(0, paper.lastIndex),
+            onIndexChange = controller::goTo,
+            onSelect = controller::select,
+            onSubmit = controller::submit,
         )
     }
 }

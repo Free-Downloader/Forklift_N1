@@ -22,6 +22,8 @@ import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Quiz
 import androidx.compose.material.icons.outlined.Sell
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -29,6 +31,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -60,12 +63,24 @@ private val destinations = listOf(
     Destination("考试", Icons.Outlined.Quiz, Icons.Filled.Quiz),
 )
 
+private const val ExamTab = 3
+
 @Composable
 fun HomeShell(store: AppStore) {
     var index by rememberSaveable { mutableIntStateOf(0) }
     var selection by remember { mutableStateOf(emptySet<String>()) }
     var query by rememberSaveable { mutableStateOf("") }
     var answeredFilter by rememberSaveable { mutableStateOf("全部") }
+    val exam = rememberSaveable(saver = ExamControllerSaver) { ExamController() }
+    var leavingTo by remember { mutableStateOf<Int?>(null) }
+
+    val openTab = { target: Int ->
+        when {
+            target == index -> Unit
+            index == ExamTab && exam.inProgress -> leavingTo = target
+            else -> index = target
+        }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val desktop = maxWidth >= 900.dp
@@ -78,7 +93,7 @@ fun HomeShell(store: AppStore) {
                         destinations.forEachIndexed { position, destination ->
                             NavigationBarItem(
                                 selected = index == position,
-                                onClick = { index = position },
+                                onClick = { openTab(position) },
                                 icon = {
                                     Icon(
                                         imageVector = if (index == position) {
@@ -122,7 +137,7 @@ fun HomeShell(store: AppStore) {
                         destinations.forEachIndexed { position, destination ->
                             NavigationRailItem(
                                 selected = index == position,
-                                onClick = { index = position },
+                                onClick = { openTab(position) },
                                 icon = {
                                     Icon(
                                         imageVector = if (index == position) {
@@ -155,10 +170,30 @@ fun HomeShell(store: AppStore) {
                             onOpen = { index = 0 },
                         )
                         2 -> TagsScreen(store = store, onOpen = { index = 0 })
-                        3 -> ExamScreen(store = store)
+                        ExamTab -> ExamScreen(store = store, controller = exam)
                     }
                 }
             }
         }
+    }
+
+    val target = leavingTo
+    if (target != null) {
+        AlertDialog(
+            onDismissRequest = { leavingTo = null },
+            title = { Text("考试进行中") },
+            text = { Text("模拟考试尚未交卷，离开后作答进度会保留，随时可以回到「考试」继续。") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        index = target
+                        leavingTo = null
+                    },
+                ) { Text("离开考试") }
+            },
+            dismissButton = {
+                TextButton(onClick = { leavingTo = null }) { Text("继续考试") }
+            },
+        )
     }
 }
