@@ -1,0 +1,155 @@
+package com.mihua.practice_question_app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Sell
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.outlined.FactCheck
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Sell
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import com.mihua.practice_question_app.data.AppStore
+import com.mihua.practice_question_app.data.SyncService
+import com.mihua.practice_question_app.ui.theme.AppBackground
+import com.mihua.practice_question_app.ui.theme.Teal
+import com.mihua.practice_question_app.ui.theme.TealSoft
+
+private data class Destination(
+    val label: String,
+    val icon: ImageVector,
+    val selectedIcon: ImageVector,
+)
+
+private val destinations = listOf(
+    Destination("刷题", Icons.Outlined.MenuBook, Icons.Filled.MenuBook),
+    Destination("题目", Icons.Outlined.GridView, Icons.Filled.GridView),
+    Destination("标签", Icons.Outlined.Sell, Icons.Filled.Sell),
+    Destination("同步", Icons.Outlined.Sync, Icons.Filled.Sync),
+)
+
+@Composable
+fun HomeShell(store: AppStore, sync: SyncService) {
+    var index by rememberSaveable { mutableIntStateOf(0) }
+    var selection by remember { mutableStateOf(emptySet<String>()) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var answeredFilter by rememberSaveable { mutableStateOf("全部") }
+    var host by rememberSaveable { mutableStateOf("") }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val desktop = maxWidth >= 900.dp
+        Scaffold(
+            containerColor = AppBackground,
+            bottomBar = {
+                if (!desktop) {
+                    NavigationBar {
+                        destinations.forEachIndexed { position, destination ->
+                            NavigationBarItem(
+                                selected = index == position,
+                                onClick = { index = position },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (index == position) {
+                                            destination.selectedIcon
+                                        } else {
+                                            destination.icon
+                                        },
+                                        contentDescription = null,
+                                    )
+                                },
+                                label = { Text(destination.label) },
+                            )
+                        }
+                    }
+                }
+            },
+        ) { padding ->
+            Row(modifier = Modifier.padding(padding).fillMaxSize()) {
+                if (desktop) {
+                    NavigationRail(
+                        header = {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 12.dp, bottom = 28.dp)
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(TealSoft),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Outlined.FactCheck, contentDescription = null, tint = Teal)
+                            }
+                        },
+                    ) {
+                        destinations.forEachIndexed { position, destination ->
+                            NavigationRailItem(
+                                selected = index == position,
+                                onClick = { index = position },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (index == position) {
+                                            destination.selectedIcon
+                                        } else {
+                                            destination.icon
+                                        },
+                                        contentDescription = null,
+                                    )
+                                },
+                                label = { Text(destination.label) },
+                            )
+                        }
+                    }
+                    VerticalDivider()
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    when (index) {
+                        0 -> PracticeScreen(
+                            store = store,
+                            selection = selection,
+                            onSelectionChange = { selection = it },
+                        )
+                        1 -> QuestionsScreen(
+                            store = store,
+                            query = query,
+                            onQueryChange = { query = it },
+                            answeredFilter = answeredFilter,
+                            onAnsweredFilterChange = { answeredFilter = it },
+                            onOpen = { index = 0 },
+                        )
+                        2 -> TagsScreen(store = store, onOpen = { index = 0 })
+                        else -> SyncScreen(sync = sync, host = host, onHostChange = { host = it })
+                    }
+                }
+            }
+        }
+    }
+}
