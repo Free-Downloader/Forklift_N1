@@ -22,8 +22,6 @@ import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Quiz
 import androidx.compose.material.icons.outlined.Sell
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -31,7 +29,6 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -72,15 +69,11 @@ fun HomeShell(store: AppStore) {
     var query by rememberSaveable { mutableStateOf("") }
     var answeredFilter by rememberSaveable { mutableStateOf("全部") }
     val exam = rememberSaveable(saver = ExamControllerSaver) { ExamController() }
-    var leavingTo by remember { mutableStateOf<Int?>(null) }
-
-    val openTab = { target: Int ->
-        when {
-            target == index -> Unit
-            index == ExamTab && exam.inProgress -> leavingTo = target
-            else -> index = target
-        }
+    val practiceSearch = rememberSaveable(saver = PracticeSearchControllerSaver) {
+        PracticeSearchController()
     }
+
+    val openTab = { target: Int -> index = target }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val desktop = maxWidth >= 900.dp
@@ -160,6 +153,7 @@ fun HomeShell(store: AppStore) {
                             store = store,
                             selection = selection,
                             onSelectionChange = { selection = it },
+                            searchController = practiceSearch,
                         )
                         1 -> QuestionsScreen(
                             store = store,
@@ -175,25 +169,5 @@ fun HomeShell(store: AppStore) {
                 }
             }
         }
-    }
-
-    val target = leavingTo
-    if (target != null) {
-        AlertDialog(
-            onDismissRequest = { leavingTo = null },
-            title = { Text("考试进行中") },
-            text = { Text("模拟考试尚未交卷，离开后作答进度会保留，随时可以回到「考试」继续。") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        index = target
-                        leavingTo = null
-                    },
-                ) { Text("离开考试") }
-            },
-            dismissButton = {
-                TextButton(onClick = { leavingTo = null }) { Text("继续考试") }
-            },
-        )
     }
 }

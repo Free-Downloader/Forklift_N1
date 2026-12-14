@@ -2,11 +2,14 @@ package com.mihua.practice_question_app.data
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.math.roundToInt
 
-/** 与 Flutter 版导出格式一致的 Word 分类文档生成器。 */
+/** 分类题目与笔记的 Word 文档生成器，分类分组和文件名保持旧版格式。 */
 class DocxExporter(
     private val directories: AppDirectories,
     private val images: ImageSource,
@@ -21,7 +24,7 @@ class DocxExporter(
         }
         groups["未打标签"] = questions.filter { state.questionTags[it.number]?.isEmpty() ?: true }
 
-        // 多标签题目还会进入对应的组合标签文档
+        // 多标签题目还会进入对应的组合标签文档，保持旧版分组兼容。
         val combinations = linkedMapOf<String, Set<String>>()
         for (question in questions) {
             val ids = (state.questionTags[question.number] ?: emptySet())
@@ -50,13 +53,80 @@ class DocxExporter(
         for ((title, group) in groups) {
             if (group.isEmpty()) continue
             val file = File(directories.exports, "${safeFileName(title)}.docx")
-            file.writeBytes(buildDocument(title, group.sortedBy { it.number }))
+            file.writeBytes(buildQuestionDocument(title, group.sortedBy { it.number }))
             written += file
         }
         return written
     }
 
-    private fun buildDocument(title: String, questions: List<Question>): ByteArray {
+    /** 每条共享笔记只导出一次，并明确区分最初记录题和后续关联题。 */
+    fun exportNotes(notes: List<QuestionNote>, questions: List<Question>): File {
+        directories.data.mkdirs()
+        val byNumber = questions.associateBy { it.number }
+        val sorted = notes.sortedWith(compareBy(QuestionNote::createdAt, QuestionNote::id))
+        val body = StringBuilder()
+        body.append(paragraph(run("题目笔记", bold = true, size = 32)))
+        body.append(
+            paragraph(
+                run(
+                    "共 ${sorted.size} 条笔记｜涉及 ${sorted.flatMap { it.questionNumbers }.toSet().size} 道题",
+                    color = "64748B",
+                ),
+            ),
+        )
+        if (sorted.isEmpty()) {
+            body.append(paragraph(run("还没有记录笔记。")))
+        }
+        sorted.forEachIndexed { index, note ->
+            body.append(paragraph(run("笔记 ${index + 1}", bold = true, size = 27), spacingBefore = 280))
+            body.append(
+                paragraph(
+                    run("记录时间：${noteDate(note.createdAt)}", size = 19, color = "64748B"),
+                ),
+            )
+            note.text.split(Regex("\\r\\n|\\r|\\n")).forEach { line ->
+                body.append(paragraph(run(line)))
+            }
+            body.append(
+                paragraph(
+                    run("记录题目：${questionLabel(note.originNumber, byNumber)}", bold = true, color = "0F766E"),
+                    spacingBefore = 100,
+                ),
+            )
+            byNumber[note.originNumber]?.let { question ->
+                val preview = QuestionSearch.stemText(question).take(160)
+                if (preview.isNotEmpty()) {
+                    body.append(paragraph(run("原题摘要：$preview", size = 19, color = "64748B")))
+                }
+            }
+            val linked = note.linkedNumbers.sorted()
+            if (linked.isNotEmpty()) {
+                body.append(
+                    paragraph(
+                        run(
+                            "关联题目：${linked.joinToString("；") { questionLabel(it, byNumber) }}",
+                            bold = true,
+                            color = "B45309",
+                        ),
+                    ),
+                )
+            }
+        }
+        body.append(SECTION_PROPERTIES)
+        val file = directories.notesExportFile
+        file.writeBytes(createDocx(body.toString(), StringBuilder(), emptyList()))
+        return file
+    }
+
+    private fun questionLabel(number: Int, byNumber: Map<Int, Question>): String {
+        val type = byNumber[number]?.type?.let { " [$it]" }.orEmpty()
+        return "第 $number 题$type"
+    }
+
+    private fun noteDate(timestamp: Long): String =
+        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(timestamp))
+
+    private fun buildQuestionDocument(title: String, questions: List<Question>): ByteArray {
         val body = StringBuilder()
         val relationships = StringBuilder()
         val media = mutableListOf<Pair<String, ByteArray>>()
@@ -65,30 +135,50 @@ class DocxExporter(
         body.append(paragraph(run(title, bold = true, size = 32)))
         body.append(paragraph(run("共 ${questions.size} 题｜保留原题号", color = "64748B")))
         for (question in questions) {
+            val hasImages = (question.stem + question.options.flatMap { it.images + it.extra })
+                .any(ContentBlock::isImage)
+            val background = if (hasImages) IMAGE_QUESTION_BACKGROUND else null
             body.append(
-                paragraph(run("${question.number}. [${question.type}]", bold = true, size = 25), spacingBefore = 280),
+                paragraph(
+                    run("${question.number}. [${question.type}]", bold = true, size = 25),
+                    spacingBefore = 280,
+                    background = background,
+                ),
             )
             for (block in question.stem) {
-                relationshipId = writeBlock(body, relationships, media, block, relationshipId)
+                relationshipId = writeBlock(body, relationships, media, block, relationshipId, background)
             }
             for (option in question.options) {
-                body.append(paragraph(run("${option.key}. ${option.text}")))
+                body.append(paragraph(run("${option.key}. ${option.text}"), background = background))
                 for (block in option.images + option.extra) {
-                    relationshipId = writeBlock(body, relationships, media, block, relationshipId)
+                    relationshipId = writeBlock(body, relationships, media, block, relationshipId, background)
                 }
             }
-            body.append(paragraph(run("答案：${question.answer}", bold = true, color = "166534")))
-            question.explanation.forEachIndexed { index, block ->
-                if (block.isImage) {
-                    relationshipId = writeBlock(body, relationships, media, block, relationshipId)
-                } else {
-                    val prefix = if (index == 0) "解析：" else ""
-                    body.append(paragraph(run(prefix + block.text.orEmpty(), color = "475569")))
-                }
+            val judgmentIsCorrect = question.isJudgment &&
+                (question.answer.trim() == "正确" || question.answer.trim() == "对")
+            val answer = if (question.isJudgment) {
+                if (judgmentIsCorrect) "对" else "错"
+            } else {
+                question.answer
             }
+            val answerColor = if (question.isJudgment && judgmentIsCorrect) CORRECT_GREEN else ANSWER_RED
+            body.append(
+                paragraph(
+                    run("答案：$answer", bold = true, color = answerColor),
+                    background = background,
+                ),
+            )
+            // 按新格式不导出解析；题干、选项、图片和答案均保留。
         }
         body.append(SECTION_PROPERTIES)
+        return createDocx(body.toString(), relationships, media)
+    }
 
+    private fun createDocx(
+        body: String,
+        relationships: StringBuilder,
+        media: List<Pair<String, ByteArray>>,
+    ): ByteArray {
         val document = XML_HEADER +
             "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" " +
             "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" " +
@@ -124,9 +214,10 @@ class DocxExporter(
         media: MutableList<Pair<String, ByteArray>>,
         block: ContentBlock,
         relationshipId: Int,
+        background: String?,
     ): Int {
         if (!block.isImage) {
-            body.append(paragraph(run(block.text.orEmpty())))
+            body.append(paragraph(run(block.text.orEmpty()), background = background))
             return relationshipId
         }
         val path = block.path.orEmpty()
@@ -140,17 +231,16 @@ class DocxExporter(
         )
         val cx = ((block.width ?: 320.0) * EMU_PER_PIXEL).roundToInt()
         val cy = ((block.height ?: 240.0) * EMU_PER_PIXEL).roundToInt()
-        body.append(
-            "<w:p><w:r><w:drawing><w:inline>" +
-                "<wp:extent cx=\"$cx\" cy=\"$cy\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>" +
-                "<wp:docPr id=\"$relationshipId\" name=\"图片 $relationshipId\"/>" +
-                "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">" +
-                "<pic:pic><pic:nvPicPr><pic:cNvPr id=\"0\" name=\"$name\"/><pic:cNvPicPr/></pic:nvPicPr>" +
-                "<pic:blipFill><a:blip r:embed=\"rId$relationshipId\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>" +
-                "<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"$cx\" cy=\"$cy\"/></a:xfrm>" +
-                "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>" +
-                "</a:graphicData></a:graphic></w:inline></w:drawing></w:r></w:p>",
-        )
+        val drawing = "<w:r><w:drawing><w:inline>" +
+            "<wp:extent cx=\"$cx\" cy=\"$cy\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>" +
+            "<wp:docPr id=\"$relationshipId\" name=\"图片 $relationshipId\"/>" +
+            "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">" +
+            "<pic:pic><pic:nvPicPr><pic:cNvPr id=\"0\" name=\"$name\"/><pic:cNvPicPr/></pic:nvPicPr>" +
+            "<pic:blipFill><a:blip r:embed=\"rId$relationshipId\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>" +
+            "<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"$cx\" cy=\"$cy\"/>" +
+            "</a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>" +
+            "</a:graphicData></a:graphic></w:inline></w:drawing></w:r>"
+        body.append(paragraph(drawing, background = background))
         return relationshipId + 1
     }
 
@@ -160,8 +250,11 @@ class DocxExporter(
         closeEntry()
     }
 
-    private fun paragraph(content: String, spacingBefore: Int = 0) =
-        "<w:p><w:pPr><w:spacing w:before=\"$spacingBefore\" w:after=\"100\" w:line=\"320\" w:lineRule=\"auto\"/></w:pPr>$content</w:p>"
+    private fun paragraph(content: String, spacingBefore: Int = 0, background: String? = null): String {
+        val shading = background?.let { "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"$it\"/>" }.orEmpty()
+        return "<w:p><w:pPr><w:spacing w:before=\"$spacingBefore\" w:after=\"100\" w:line=\"320\" " +
+            "w:lineRule=\"auto\"/>$shading</w:pPr>$content</w:p>"
+    }
 
     private fun run(text: String, bold: Boolean = false, size: Int = 22, color: String = "0F172A") =
         "<w:r><w:rPr>${if (bold) "<w:b/>" else ""}<w:color w:val=\"$color\"/><w:sz w:val=\"$size\"/></w:rPr>" +
@@ -179,6 +272,9 @@ class DocxExporter(
 
     private companion object {
         const val EMU_PER_PIXEL = 9525
+        const val ANSWER_RED = "FF0000"
+        const val CORRECT_GREEN = "008000"
+        const val IMAGE_QUESTION_BACKGROUND = "FECACA"
 
         const val XML_HEADER = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
 
@@ -200,7 +296,7 @@ class DocxExporter(
 
         const val ROOT_RELATIONSHIPS = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/package/2006/relationships/officeDocument" Target="word/document.xml"/>
 </Relationships>"""
 
         const val STYLES = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

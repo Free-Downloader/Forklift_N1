@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Note
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Cancel
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.FilterAltOff
 import androidx.compose.material3.AlertDialog
@@ -106,6 +108,7 @@ fun PracticeScreen(
     store: AppStore,
     selection: Set<String>,
     onSelectionChange: (Set<String>) -> Unit,
+    searchController: PracticeSearchController,
 ) {
     val state by store.state.collectAsState()
     val list = remember(state) { store.filteredQuestions(state) }
@@ -119,6 +122,18 @@ fun PracticeScreen(
     var showFilter by remember { mutableStateOf(false) }
     var showNumbers by remember { mutableStateOf(false) }
     var showNewTag by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var showNotes by remember { mutableStateOf(false) }
+    var showClearProgress by remember { mutableStateOf(false) }
+    val rangeNumbers = remember(list) { list.map { it.number } }
+    var previousRange by remember { mutableStateOf(rangeNumbers) }
+
+    LaunchedEffect(rangeNumbers) {
+        if (previousRange != rangeNumbers) {
+            searchController.clear()
+            previousRange = rangeNumbers
+        }
+    }
 
     LaunchedEffect(question?.number) {
         onSelectionChange(emptySet())
@@ -175,6 +190,8 @@ fun PracticeScreen(
                             total = list.size,
                             onFilter = { showFilter = true },
                             onNumbers = { showNumbers = true },
+                            onSearch = { showSearch = true },
+                            onNotes = { showNotes = true },
                         )
 
                         TagSelector(
@@ -344,7 +361,58 @@ fun PracticeScreen(
     }
 
     if (showFilter) {
-        QuestionFilterSheet(store = store, onDismiss = { showFilter = false })
+        QuestionFilterSheet(
+            store = store,
+            onDismiss = { showFilter = false },
+            onClearProgress = {
+                showFilter = false
+                showClearProgress = true
+            },
+        )
+    }
+
+    if (showSearch) {
+        PracticeSearchSheet(
+            store = store,
+            scopeQuestions = list,
+            controller = searchController,
+            onDismiss = { showSearch = false },
+            onSelect = { number ->
+                store.setCurrent(number)
+                showSearch = false
+            },
+        )
+    }
+
+    if (showNotes && question != null) {
+        PracticeNoteSheet(
+            store = store,
+            question = question,
+            onDismiss = { showNotes = false },
+        )
+    }
+
+    if (showClearProgress) {
+        val affected = list.count { state.answers.containsKey(it.number) }
+        AlertDialog(
+            onDismissRequest = { showClearProgress = false },
+            title = { Text("清除当前范围的刷题进度？") },
+            text = {
+                Text("当前范围共 ${list.size} 题，将清除其中 $affected 道题的答题记录，并回到第一题。标签、笔记和其他范围的进度不会受影响。此操作不可撤销。")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val cleared = store.clearProgressInCurrentFilter()
+                        showClearProgress = false
+                        scope.launch { snackbarHostState.showSnackbar("已清除 $cleared 道题的刷题进度，可以重新刷题了") }
+                    },
+                ) { Text("确认清除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearProgress = false }) { Text("取消") }
+            },
+        )
     }
 
     if (showNumbers) {
@@ -406,6 +474,8 @@ private fun QuestionHeader(
     total: Int,
     onFilter: () -> Unit,
     onNumbers: () -> Unit,
+    onSearch: () -> Unit,
+    onNotes: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -427,6 +497,20 @@ private fun QuestionHeader(
             fontSize = 12.sp,
             color = TextMuted,
         )
+        IconButton(onClick = onSearch, modifier = Modifier.size(34.dp)) {
+            Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = "搜索当前范围",
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        IconButton(onClick = onNotes, modifier = Modifier.size(34.dp)) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Note,
+                contentDescription = "题目笔记",
+                modifier = Modifier.size(20.dp),
+            )
+        }
         IconButton(onClick = onFilter, modifier = Modifier.size(34.dp)) {
             Icon(
                 imageVector = Icons.Filled.Tune,

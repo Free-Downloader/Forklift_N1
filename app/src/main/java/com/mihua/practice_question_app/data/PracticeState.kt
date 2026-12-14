@@ -33,6 +33,7 @@ data class PracticeState(
     val filterTagIds: Set<String> = emptySet(),
     val untaggedOnly: Boolean = false,
     val matchAll: Boolean = true,
+    val filterExpression: QuestionFilter = QuestionFilter.all(),
     val tags: Map<String, PracticeTag> = emptyMap(),
     val questionTags: Map<Int, Set<String>> = emptyMap(),
     val answers: Map<Int, AnswerRecord> = emptyMap(),
@@ -44,6 +45,7 @@ data class PracticeState(
         put("filterTagIds", JSONArray(filterTagIds.sorted()))
         put("untaggedOnly", untaggedOnly)
         put("matchAll", matchAll)
+        put("filterExpression", filterExpression.toJson())
         put("tags", JSONArray().apply {
             tags.values.sortedBy { it.name }.forEach { put(it.toJson()) }
         })
@@ -66,16 +68,24 @@ data class PracticeState(
                     put(tag.id, tag)
                 }
             }
+            val filterTagIds = json.optJSONArray("filterTagIds").toStringSet()
+                .filter(tags::containsKey)
+                .toSet()
+            val untaggedOnly = json.optBoolean("untaggedOnly", false)
+            val matchAll = json.optBoolean("matchAll", true)
+            val filterExpression = QuestionFilter.fromJson(
+                json.optJSONObject("filterExpression"),
+                tags.keys,
+            ) ?: QuestionFilter.fromLegacy(filterTagIds, untaggedOnly, matchAll)
             val questionTagsJson = json.optJSONObject("questionTags")
             val answersJson = json.optJSONObject("answers")
             return PracticeState(
                 updatedAt = json.optLong("updatedAt", 0),
                 currentNumber = json.optInt("currentNumber", 1),
-                filterTagIds = json.optJSONArray("filterTagIds").toStringSet()
-                    .filter(tags::containsKey)
-                    .toSet(),
-                untaggedOnly = json.optBoolean("untaggedOnly", false),
-                matchAll = json.optBoolean("matchAll", true),
+                filterTagIds = filterTagIds,
+                untaggedOnly = untaggedOnly,
+                matchAll = matchAll,
+                filterExpression = filterExpression,
                 tags = tags,
                 questionTags = buildMap {
                     questionTagsJson?.keys()?.forEach { key ->

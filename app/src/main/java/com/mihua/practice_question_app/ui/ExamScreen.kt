@@ -88,7 +88,7 @@ import com.mihua.practice_question_app.ui.theme.Warning
 import com.mihua.practice_question_app.ui.theme.WarningSoft
 
 /**
- * 考试状态放在 HomeShell 这一层，切换底部导航时不会被销毁；考试进行中切走由 HomeShell 弹窗确认。
+ * 考试状态放在 HomeShell 这一层，切换底部导航时不会被销毁，可随时切回继续作答。
  */
 @Stable
 internal class ExamController(

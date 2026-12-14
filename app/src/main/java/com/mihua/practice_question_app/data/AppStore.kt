@@ -21,13 +21,18 @@ class AppStore(
     val directories: AppDirectories,
     initialState: PracticeState,
     private val exporter: DocxExporter,
+    initialNotes: List<QuestionNote> = emptyList(),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val saveMutex = Mutex()
+    private val notesSaveMutex = Mutex()
     private val exportMutex = Mutex()
 
     private val _state = MutableStateFlow(initialState)
     val state: StateFlow<PracticeState> = _state.asStateFlow()
+
+    private val _notes = MutableStateFlow(initialNotes)
+    val notes: StateFlow<List<QuestionNote>> = _notes.asStateFlow()
 
     private val _isExporting = MutableStateFlow(false)
     val isExporting: StateFlow<Boolean> = _isExporting.asStateFlow()
@@ -45,16 +50,19 @@ class AppStore(
 
     fun answerFor(state: PracticeState, number: Int): AnswerRecord? = state.answers[number]
 
+    fun notesFor(number: Int): List<QuestionNote> = _notes.value
+        .filter { number in it.questionNumbers }
+        .sortedWith(compareBy(QuestionNote::createdAt, QuestionNote::id))
+
     fun filteredQuestions(state: PracticeState): List<Question> {
-        if (state.untaggedOnly) {
-            return questions.filter { tagsFor(state, it.number).isEmpty() }
+        val allNumbers = questions.mapTo(mutableSetOf()) { it.number }
+        val tagNumbers = state.tags.keys.associateWith { id ->
+            questions.mapNotNullTo(mutableSetOf()) { question ->
+                question.number.takeIf { tagsFor(state, question.number).contains(id) }
+            }
         }
-        if (state.filterTagIds.isEmpty()) return questions
-        return questions.filter { question ->
-            val actual = tagsFor(state, question.number)
-            if (state.matchAll) state.filterTagIds.all(actual::contains)
-            else state.filterTagIds.any(actual::contains)
-        }
+        val selected = state.filterExpression.evaluate(allNumbers, tagNumbers)
+        return questions.filter { it.number in selected }
     }
 
     fun currentIndex(state: PracticeState): Int {
@@ -90,6 +98,7 @@ class AppStore(
         }
     }
 
+    /** 保留旧界面和旧数据使用的筛选入口，同时生成等价的集合表达式。 */
     fun setFilter(tagIds: Set<String>? = null, untagged: Boolean? = null, matchAll: Boolean? = null) {
         _state.update { current ->
             var next = current
@@ -102,11 +111,17 @@ class AppStore(
                 if (untagged) next = next.copy(filterTagIds = emptySet())
             }
             if (matchAll != null) next = next.copy(matchAll = matchAll)
-            val list = filteredQuestions(next)
-            if (list.isNotEmpty() && list.none { it.number == next.currentNumber }) {
-                next = next.copy(currentNumber = list.first().number)
-            }
-            next
+            next = next.withFilterExpression(
+                QuestionFilter.fromLegacy(next.filterTagIds, next.untaggedOnly, next.matchAll),
+            )
+            next.ensureCurrentInRange()
+        }
+        touch()
+    }
+
+    fun setFilterExpression(filter: QuestionFilter) {
+        _state.update { current ->
+            current.withFilterExpression(sanitizeFilter(filter, current.tags.keys)).ensureCurrentInRange()
         }
         touch()
     }
@@ -124,6 +139,74 @@ class AppStore(
     fun clearAnswer(number: Int) {
         _state.update { it.copy(answers = it.answers - number) }
         touch()
+    }
+
+    /** 只清除当前集合范围内的答题进度，并将起点重置到该范围第一题。 */
+    fun clearProgressInCurrentFilter(): Int {
+        val current = _state.value
+        val range = filteredQuestions(current)
+        val numbers = range.mapTo(mutableSetOf()) { it.number }
+        val cleared = numbers.count { current.answers.containsKey(it) }
+        _state.update {
+            it.copy(
+                answers = it.answers.filterKeys { number -> number !in numbers },
+                currentNumber = range.firstOrNull()?.number ?: it.currentNumber,
+            )
+        }
+        touch()
+        return cleared
+    }
+
+    fun createNote(originNumber: Int, rawText: String): QuestionNote? {
+        val text = rawText.trim()
+        if (text.isEmpty() || questions.none { it.number == originNumber }) return null
+        val now = System.currentTimeMillis()
+        val note = QuestionNote(
+            id = "${now * 1000}-${Random.nextInt(9999)}",
+            text = text,
+            originNumber = originNumber,
+            questionNumbers = setOf(originNumber),
+            createdAt = now,
+            updatedAt = now,
+        )
+        _notes.update { it + note }
+        saveNotesAsync()
+        return note
+    }
+
+    /** 将已有笔记关联到另一道题，不复制正文，也不改变原记录题。 */
+    fun linkNote(id: String, number: Int): Boolean {
+        if (questions.none { it.number == number }) return false
+        val note = _notes.value.firstOrNull { it.id == id } ?: return false
+        if (number in note.questionNumbers) return false
+        _notes.update { notes ->
+            notes.map {
+                if (it.id == id) {
+                    it.copy(questionNumbers = it.questionNumbers + number, updatedAt = System.currentTimeMillis())
+                } else {
+                    it
+                }
+            }
+        }
+        saveNotesAsync()
+        return true
+    }
+
+    /** 仅允许移除后续关联，最初记录题始终保留，避免笔记失去来源。 */
+    fun unlinkNote(id: String, number: Int): Boolean {
+        val note = _notes.value.firstOrNull { it.id == id } ?: return false
+        if (number == note.originNumber || number !in note.questionNumbers) return false
+        _notes.update { notes ->
+            notes.map {
+                if (it.id == id) {
+                    it.copy(questionNumbers = it.questionNumbers - number, updatedAt = System.currentTimeMillis())
+                } else {
+                    it
+                }
+            }
+        }
+        saveNotesAsync()
+        return true
     }
 
     fun createTag(rawName: String): PracticeTag? {
@@ -149,14 +232,24 @@ class AppStore(
 
     fun deleteTag(id: String) {
         _state.update { current ->
+            val remainingTags = current.tags - id
+            val remainingTerms = current.filterExpression.terms.mapNotNull { term ->
+                if (term.set.kind == QuestionSetRef.TAG && term.set.tagId == id) {
+                    null
+                } else if (term.universe.kind == QuestionSetRef.TAG && term.universe.tagId == id) {
+                    term.copy(universe = QuestionSetRef.all())
+                } else {
+                    term
+                }
+            }
+            val filter = QuestionFilter(remainingTerms.ifEmpty { listOf(QuestionSetTerm()) })
             current.copy(
-                tags = current.tags - id,
-                filterTagIds = current.filterTagIds - id,
+                tags = remainingTags,
                 questionTags = current.questionTags.mapNotNull { (number, ids) ->
                     val remaining = ids - id
                     if (remaining.isEmpty()) null else number to remaining
                 }.toMap(),
-            )
+            ).withFilterExpression(filter).ensureCurrentInRange()
         }
         touch(export = true)
     }
@@ -171,7 +264,7 @@ class AppStore(
             } else {
                 current.questionTags + (number to updated)
             }
-            current.copy(questionTags = questionTags)
+            current.copy(questionTags = questionTags).ensureCurrentInRange()
         }
         touch(export = true)
     }
@@ -196,6 +289,66 @@ class AppStore(
         }
     }
 
+    suspend fun exportNotes(): File {
+        _isExporting.value = true
+        _exportError.value = null
+        try {
+            return exportMutex.withLock {
+                exporter.exportNotes(_notes.value, questions).also {
+                    _lastExportAt.value = System.currentTimeMillis()
+                }
+            }
+        } catch (error: Exception) {
+            _exportError.value = error.toString()
+            throw error
+        } finally {
+            _isExporting.value = false
+        }
+    }
+
+    private fun PracticeState.ensureCurrentInRange(): PracticeState {
+        val list = filteredQuestions(this)
+        return if (list.isNotEmpty() && list.none { it.number == currentNumber }) {
+            copy(currentNumber = list.first().number)
+        } else {
+            this
+        }
+    }
+
+    private fun PracticeState.withFilterExpression(filter: QuestionFilter): PracticeState {
+        val terms = filter.terms
+        val isAll = terms.size == 1 && terms[0] == QuestionSetTerm()
+        val isUntagged = terms.size == 1 &&
+            terms[0] == QuestionSetTerm(set = QuestionSetRef.untagged())
+        val simpleTags = terms.isNotEmpty() && terms.all {
+            !it.complement && it.set.kind == QuestionSetRef.TAG
+        } && terms.drop(1).map { it.operator }.distinct().size <= 1
+        val intersection = terms.drop(1).firstOrNull()?.operator == QuestionSetTerm.INTERSECT
+        return copy(
+            filterExpression = filter,
+            filterTagIds = if (simpleTags) terms.map { it.set.tagId!! }.toSet() else emptySet(),
+            untaggedOnly = isUntagged,
+            matchAll = if (simpleTags) intersection else true,
+        ).let {
+            if (isAll || isUntagged) it.copy(filterTagIds = emptySet()) else it
+        }
+    }
+
+    private fun sanitizeFilter(filter: QuestionFilter, validTagIds: Set<String>): QuestionFilter {
+        val terms = filter.terms.mapNotNull { term ->
+            val validSet = when (term.set.kind) {
+                QuestionSetRef.ALL, QuestionSetRef.UNTAGGED -> true
+                QuestionSetRef.TAG -> term.set.tagId?.let(validTagIds::contains) == true
+                else -> false
+            }
+            if (!validSet) return@mapNotNull null
+            val validUniverse = term.universe.kind != QuestionSetRef.TAG ||
+                term.universe.tagId?.let(validTagIds::contains) == true
+            if (validUniverse) term else term.copy(universe = QuestionSetRef.all())
+        }
+        return QuestionFilter(terms.ifEmpty { listOf(QuestionSetTerm()) })
+    }
+
     private fun touch(export: Boolean = false) {
         _state.update { it.copy(updatedAt = System.currentTimeMillis()) }
         scope.launch {
@@ -206,16 +359,36 @@ class AppStore(
 
     private suspend fun save() {
         saveMutex.withLock {
-            try {
-                val temp = File("${directories.stateFile.path}.tmp")
-                temp.writeText(_state.value.toJson().toString(), Charsets.UTF_8)
-                if (!temp.renameTo(directories.stateFile)) {
-                    directories.stateFile.delete()
-                    temp.renameTo(directories.stateFile)
-                }
-            } catch (error: Exception) {
-                Log.e(TAG, "保存刷题进度失败", error)
+            runCatching {
+                writeAtomically(directories.stateFile, _state.value.toJson().toString())
+            }.onFailure { Log.e(TAG, "保存刷题进度失败", it) }
+        }
+    }
+
+    private fun saveNotesAsync() {
+        scope.launch {
+            notesSaveMutex.withLock {
+                runCatching {
+                    val content = JSONObject()
+                        .put("version", 1)
+                        .put("notes", org.json.JSONArray().apply {
+                            _notes.value.sortedWith(compareBy(QuestionNote::createdAt, QuestionNote::id))
+                                .forEach { put(it.toJson()) }
+                        })
+                        .toString()
+                    writeAtomically(directories.notesFile, content)
+                }.onFailure { Log.e(TAG, "保存题目笔记失败", it) }
             }
+        }
+    }
+
+    private fun writeAtomically(file: File, content: String) {
+        file.parentFile?.mkdirs()
+        val temp = File("${file.path}.tmp")
+        temp.writeText(content, Charsets.UTF_8)
+        if (!temp.renameTo(file)) {
+            file.delete()
+            temp.renameTo(file)
         }
     }
 
@@ -238,10 +411,28 @@ class AppStore(
                     PracticeState()
                 }
             }
-            if (questions.none { it.number == state.currentNumber }) {
+            if (questions.isNotEmpty() && questions.none { it.number == state.currentNumber }) {
                 state = state.copy(currentNumber = questions.first().number)
             }
-            AppStore(questions, directories, state, exporter)
+            val notes = loadNotes(directories.notesFile, questions.mapTo(mutableSetOf()) { it.number })
+            AppStore(questions, directories, state, exporter, notes)
+        }
+
+        private fun loadNotes(file: File, validNumbers: Set<Int>): List<QuestionNote> {
+            if (!file.exists()) return emptyList()
+            return try {
+                val array = JSONObject(file.readText(Charsets.UTF_8)).optJSONArray("notes")
+                buildList {
+                    for (index in 0 until (array?.length() ?: 0)) {
+                        val note = array?.optJSONObject(index)?.let(QuestionNote::fromJson) ?: continue
+                        if (note.originNumber !in validNumbers) continue
+                        add(note.copy(questionNumbers = note.questionNumbers.filter { it in validNumbers }.toSet() + note.originNumber))
+                    }
+                }
+            } catch (error: Exception) {
+                file.copyTo(File("${file.path}.损坏备份"), overwrite = true)
+                emptyList()
+            }
         }
     }
 }

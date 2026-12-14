@@ -11,6 +11,8 @@ class AppDirectories(val root: File) {
     val data = File(root, "应用数据")
     val exports = File(root, "分类题目")
     val stateFile = File(data, "刷题进度.json")
+    val notesFile = File(data, "题目笔记.json")
+    val notesExportFile = File(data, "题目笔记.docx")
 
     fun ensure() {
         data.mkdirs()
