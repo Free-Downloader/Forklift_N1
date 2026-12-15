@@ -18,8 +18,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -38,7 +38,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,24 +56,23 @@ import com.mihua.practice_question_app.ui.theme.SuccessDark
 import com.mihua.practice_question_app.ui.theme.Teal
 import com.mihua.practice_question_app.ui.theme.TealSoft
 import com.mihua.practice_question_app.ui.theme.TextMuted
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PracticeNoteSheet(
     store: AppStore,
     question: Question,
+    drafts: NoteDraftController,
     onDismiss: () -> Unit,
 ) {
     val notes by store.notes.collectAsState()
-    val isExporting by store.isExporting.collectAsState()
+    val isNotesExporting by store.isNotesExporting.collectAsState()
+    val notesExportError by store.notesExportError.collectAsState()
     val currentNotes = notes.filter { question.number in it.questionNumbers }
     val candidates = notes.filter { question.number !in it.questionNumbers }
-    var newText by remember(question.number) { mutableStateOf("") }
+    val newText = drafts.newText(question.number)
     var showLinks by remember(question.number) { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var exportFailed by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    var message by remember(question.number) { mutableStateOf<String?>(null) }
     val screenHeight = LocalConfiguration.current.screenHeightDp
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color.White) {
@@ -89,7 +87,7 @@ fun PracticeNoteSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("题目笔记", style = MaterialTheme.typography.headlineSmall)
-                    Text("原题号 ${question.number} · 自动保存", fontSize = 12.sp, color = TextMuted)
+                    Text("原题号 ${question.number} · 保存后自动更新 DOCX", fontSize = 12.sp, color = TextMuted)
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Filled.Close, contentDescription = "关闭笔记")
@@ -101,21 +99,18 @@ fun PracticeNoteSheet(
             } else {
                 currentNotes.forEach { note ->
                     CurrentNoteCard(
+                        store = store,
+                        drafts = drafts,
                         note = note,
                         currentNumber = question.number,
-                        onUnlink = {
-                            if (store.unlinkNote(note.id, question.number)) {
-                                message = "已取消与第 ${question.number} 题的关联，其他题目仍保留该笔记。"
-                                exportFailed = false
-                            }
-                        },
+                        onMessage = { message = it },
                     )
                 }
             }
 
             OutlinedTextField(
                 value = newText,
-                onValueChange = { newText = it },
+                onValueChange = { drafts.setNewText(question.number, it) },
                 label = { Text("新建笔记") },
                 placeholder = { Text("记录本题的考点、易错点或记忆方法") },
                 minLines = 3,
@@ -123,13 +118,15 @@ fun PracticeNoteSheet(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
             )
+            if (newText.isNotEmpty()) {
+                Text("未保存的输入已保留，关闭此页后返回仍可继续编辑。", fontSize = 12.sp, color = TextMuted)
+            }
             Button(
                 onClick = {
                     val note = store.createNote(question.number, newText)
                     if (note != null) {
-                        newText = ""
-                        message = "笔记已保存，并标记为记录于第 ${question.number} 题。"
-                        exportFailed = false
+                        drafts.clearNewText(question.number)
+                        message = "笔记已保存，DOCX 会自动更新。"
                     }
                 },
                 enabled = newText.isNotBlank(),
@@ -156,48 +153,32 @@ fun PracticeNoteSheet(
                         note = note,
                         onLink = {
                             if (store.linkNote(note.id, question.number)) {
-                                message = "已关联到第 ${question.number} 题，导出时会同时标明两道题目。"
-                                exportFailed = false
+                                message = "已关联到第 ${question.number} 题，DOCX 会自动更新。"
                             }
                         },
                     )
                 }
             }
 
-            OutlinedButton(
-                onClick = {
-                    scope.launch {
-                        runCatching { store.exportNotes() }
-                            .onSuccess {
-                                message = "笔记已导出为 DOCX。"
-                                exportFailed = false
-                            }
-                            .onFailure {
-                                message = "导出失败：${it.message ?: it.toString()}"
-                                exportFailed = true
-                            }
-                    }
-                },
-                enabled = !isExporting,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (isExporting) {
+            if (isNotesExporting) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                } else {
-                    Icon(Icons.Filled.SaveAlt, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("正在自动更新 DOCX…", fontSize = 12.sp, color = TextMuted)
                 }
-                Spacer(Modifier.width(8.dp))
-                Text(if (isExporting) "正在导出…" else "导出全部笔记 DOCX")
+            }
+            notesExportError?.let {
+                Text("笔记已保存在应用数据中，但 DOCX 更新失败：$it", color = Danger, fontSize = 13.sp)
             }
             SelectionContainer {
                 Text(
-                    text = "导出位置：${store.directories.notesExportFile.path}",
+                    text = "自动保存位置：${store.directories.notesExportFile.path}",
                     fontSize = 11.sp,
                     color = TextMuted,
                 )
             }
             message?.let {
-                Text(it, color = if (exportFailed) Danger else SuccessDark, fontSize = 13.sp)
+                Text(it, color = SuccessDark, fontSize = 13.sp)
             }
         }
     }
@@ -205,10 +186,15 @@ fun PracticeNoteSheet(
 
 @Composable
 private fun CurrentNoteCard(
+    store: AppStore,
+    drafts: NoteDraftController,
     note: QuestionNote,
     currentNumber: Int,
-    onUnlink: () -> Unit,
+    onMessage: (String) -> Unit,
 ) {
+    val editing = drafts.isEditing(note.id)
+    val editText = drafts.editText(note.id)
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -226,10 +212,55 @@ private fun CurrentNoteCard(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
             )
-            Text(note.text, fontSize = 14.sp)
-            if (note.originNumber != currentNumber) {
-                TextButton(onClick = onUnlink, modifier = Modifier.align(Alignment.End)) {
-                    Text("取消关联本题")
+            if (editing) {
+                OutlinedTextField(
+                    value = editText,
+                    onValueChange = { drafts.setEditText(note.id, it) },
+                    label = { Text("修改笔记") },
+                    minLines = 3,
+                    maxLines = 7,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                )
+                Text("未保存的修改也会保留，返回后可继续编辑。", fontSize = 11.sp, color = TextMuted)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = { drafts.finishEditing(note.id) }) { Text("取消") }
+                    Spacer(Modifier.width(6.dp))
+                    Button(
+                        onClick = {
+                            if (store.updateNote(note.id, editText)) {
+                                drafts.finishEditing(note.id)
+                                onMessage("修改已保存，所有关联题目共用新正文，DOCX 会自动更新。")
+                            }
+                        },
+                        enabled = editText.isNotBlank(),
+                    ) { Text("保存修改") }
+                }
+            } else {
+                Text(note.text, fontSize = 14.sp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = { drafts.startEditing(note) }) {
+                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("修改笔记")
+                    }
+                    if (note.originNumber != currentNumber) {
+                        TextButton(
+                            onClick = {
+                                if (store.unlinkNote(note.id, currentNumber)) {
+                                    onMessage("已取消与第 $currentNumber 题的关联，其他题目仍保留该笔记。")
+                                }
+                            },
+                        ) { Text("取消关联本题") }
+                    }
                 }
             }
         }

@@ -63,7 +63,7 @@ private val destinations = listOf(
 private const val ExamTab = 3
 
 @Composable
-fun HomeShell(store: AppStore) {
+fun HomeShell(store: AppStore, noteDrafts: NoteDraftController) {
     var index by rememberSaveable { mutableIntStateOf(0) }
     var selection by remember { mutableStateOf(emptySet<String>()) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -151,6 +151,7 @@ fun HomeShell(store: AppStore) {
                     when (index) {
                         0 -> PracticeScreen(
                             store = store,
+                            noteDrafts = noteDrafts,
                             selection = selection,
                             onSelectionChange = { selection = it },
                             searchController = practiceSearch,

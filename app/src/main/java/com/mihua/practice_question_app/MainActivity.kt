@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,6 +31,8 @@ import com.mihua.practice_question_app.data.DocxExporter
 import com.mihua.practice_question_app.data.QuestionRepository
 import com.mihua.practice_question_app.ui.HomeShell
 import com.mihua.practice_question_app.ui.LocalAssetImages
+import com.mihua.practice_question_app.ui.NoteDraftController
+import com.mihua.practice_question_app.ui.NoteDraftControllerSaver
 import com.mihua.practice_question_app.ui.theme.叉车N1刷题Theme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -52,6 +55,7 @@ private fun AppRoot(images: AssetImages) {
     val context = LocalContext.current
     var store by remember { mutableStateOf<AppStore?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
+    val noteDrafts = rememberSaveable(saver = NoteDraftControllerSaver) { NoteDraftController() }
 
     LaunchedEffect(Unit) {
         runCatching {
@@ -68,7 +72,7 @@ private fun AppRoot(images: AssetImages) {
         else -> {
             val current = store!!
             CompositionLocalProvider(LocalAssetImages provides images) {
-                HomeShell(store = current)
+                HomeShell(store = current, noteDrafts = noteDrafts)
             }
         }
     }

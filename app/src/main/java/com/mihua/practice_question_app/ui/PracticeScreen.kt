@@ -26,12 +26,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Note
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Search
@@ -106,6 +106,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun PracticeScreen(
     store: AppStore,
+    noteDrafts: NoteDraftController,
     selection: Set<String>,
     onSelectionChange: (Set<String>) -> Unit,
     searchController: PracticeSearchController,
@@ -388,6 +389,7 @@ fun PracticeScreen(
         PracticeNoteSheet(
             store = store,
             question = question,
+            drafts = noteDrafts,
             onDismiss = { showNotes = false },
         )
     }
@@ -506,7 +508,7 @@ private fun QuestionHeader(
         }
         IconButton(onClick = onNotes, modifier = Modifier.size(34.dp)) {
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.Note,
+                imageVector = Icons.Filled.Edit,
                 contentDescription = "题目笔记",
                 modifier = Modifier.size(20.dp),
             )

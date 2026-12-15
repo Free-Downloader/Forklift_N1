@@ -14,6 +14,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlin.random.Random
 
 class AppStore(
@@ -27,6 +30,7 @@ class AppStore(
     private val saveMutex = Mutex()
     private val notesSaveMutex = Mutex()
     private val exportMutex = Mutex()
+    private var lastPersistedNotes: List<QuestionNote>? = null
 
     private val _state = MutableStateFlow(initialState)
     val state: StateFlow<PracticeState> = _state.asStateFlow()
@@ -43,6 +47,12 @@ class AppStore(
     private val _lastExportAt = MutableStateFlow<Long?>(null)
     val lastExportAt: StateFlow<Long?> = _lastExportAt.asStateFlow()
 
+    private val _isNotesExporting = MutableStateFlow(false)
+    val isNotesExporting: StateFlow<Boolean> = _isNotesExporting.asStateFlow()
+
+    private val _notesExportError = MutableStateFlow<String?>(null)
+    val notesExportError: StateFlow<String?> = _notesExportError.asStateFlow()
+
     fun tags(state: PracticeState): List<PracticeTag> = state.tags.values.sortedBy { it.name }
 
     fun tagsFor(state: PracticeState, number: Int): Set<String> =
@@ -52,7 +62,7 @@ class AppStore(
 
     fun notesFor(number: Int): List<QuestionNote> = _notes.value
         .filter { number in it.questionNumbers }
-        .sortedWith(compareBy(QuestionNote::createdAt, QuestionNote::id))
+        .sortedWith(compareBy(QuestionNote::originNumber, QuestionNote::createdAt, QuestionNote::id))
 
     fun filteredQuestions(state: PracticeState): List<Question> {
         val allNumbers = questions.mapTo(mutableSetOf()) { it.number }
@@ -174,6 +184,25 @@ class AppStore(
         return note
     }
 
+    /** 修改正文时保留笔记身份、原题号、关联题和创建时间，并走同一自动导出链。 */
+    fun updateNote(id: String, rawText: String): Boolean {
+        val text = rawText.trim()
+        if (text.isEmpty()) return false
+        var updated = false
+        _notes.update { notes ->
+            notes.map { note ->
+                if (note.id == id) {
+                    updated = true
+                    note.copy(text = text, updatedAt = System.currentTimeMillis())
+                } else {
+                    note
+                }
+            }
+        }
+        if (updated) saveNotesAsync()
+        return updated
+    }
+
     /** 将已有笔记关联到另一道题，不复制正文，也不改变原记录题。 */
     fun linkNote(id: String, number: Int): Boolean {
         if (questions.none { it.number == number }) return false
@@ -289,23 +318,6 @@ class AppStore(
         }
     }
 
-    suspend fun exportNotes(): File {
-        _isExporting.value = true
-        _exportError.value = null
-        try {
-            return exportMutex.withLock {
-                exporter.exportNotes(_notes.value, questions).also {
-                    _lastExportAt.value = System.currentTimeMillis()
-                }
-            }
-        } catch (error: Exception) {
-            _exportError.value = error.toString()
-            throw error
-        } finally {
-            _isExporting.value = false
-        }
-    }
-
     private fun PracticeState.ensureCurrentInRange(): PracticeState {
         val list = filteredQuestions(this)
         return if (list.isNotEmpty() && list.none { it.number == currentNumber }) {
@@ -367,17 +379,41 @@ class AppStore(
 
     private fun saveNotesAsync() {
         scope.launch {
+            // 串行读取同一快照并依次写 JSON、DOCX，杜绝较旧任务后完成而覆盖新笔记。
             notesSaveMutex.withLock {
-                runCatching {
-                    val content = JSONObject()
-                        .put("version", 1)
-                        .put("notes", org.json.JSONArray().apply {
-                            _notes.value.sortedWith(compareBy(QuestionNote::createdAt, QuestionNote::id))
-                                .forEach { put(it.toJson()) }
-                        })
-                        .toString()
+                val snapshot = _notes.value.sortedWith(
+                    compareBy(QuestionNote::originNumber, QuestionNote::createdAt, QuestionNote::id),
+                )
+                // 连续操作可能排入多个任务；前一个任务已保存相同快照时无需重复写文档。
+                if (snapshot == lastPersistedNotes) return@withLock
+                _notesExportError.value = null
+                val content = JSONObject()
+                    .put("version", 1)
+                    .put("notes", org.json.JSONArray().apply {
+                        snapshot.forEach { put(it.toJson()) }
+                    })
+                    .toString()
+                try {
                     writeAtomically(directories.notesFile, content)
-                }.onFailure { Log.e(TAG, "保存题目笔记失败", it) }
+                } catch (error: Exception) {
+                    Log.e(TAG, "保存题目笔记失败", error)
+                    _notesExportError.value = "数据保存失败：${error.message ?: error.toString()}"
+                    return@withLock
+                }
+
+                _isNotesExporting.value = true
+                try {
+                    exportMutex.withLock {
+                        exporter.exportNotes(snapshot, questions)
+                    }
+                    lastPersistedNotes = snapshot
+                    _lastExportAt.value = System.currentTimeMillis()
+                } catch (error: Exception) {
+                    Log.e(TAG, "自动导出题目笔记失败", error)
+                    _notesExportError.value = error.message ?: error.toString()
+                } finally {
+                    _isNotesExporting.value = false
+                }
             }
         }
     }
@@ -385,10 +421,20 @@ class AppStore(
     private fun writeAtomically(file: File, content: String) {
         file.parentFile?.mkdirs()
         val temp = File("${file.path}.tmp")
-        temp.writeText(content, Charsets.UTF_8)
-        if (!temp.renameTo(file)) {
-            file.delete()
-            temp.renameTo(file)
+        try {
+            temp.writeText(content, Charsets.UTF_8)
+            try {
+                Files.move(
+                    temp.toPath(),
+                    file.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            temp.delete()
         }
     }
 
