@@ -51,7 +51,10 @@ class DocxExporter(
         }
 
         directories.exports.listFiles()
-            ?.filter { it.isFile && it.name.lowercase().endsWith(".docx") }
+            ?.filter {
+                it.isFile && it.name.lowercase().endsWith(".docx") &&
+                    it.absoluteFile != directories.notesExportFile.absoluteFile
+            }
             ?.forEach { it.delete() }
 
         val written = mutableListOf<File>()
@@ -64,74 +67,22 @@ class DocxExporter(
         return written
     }
 
-    /** 每条共享笔记只导出一次，并明确区分最初记录题和后续关联题。 */
-    fun exportNotes(notes: List<QuestionNote>, questions: List<Question>): File {
-        directories.data.mkdirs()
-        val byNumber = questions.associateBy { it.number }
+    /** 每条笔记占一个自然换行段落，只保留序号、正文和原题号。 */
+    fun exportNotes(notes: List<QuestionNote>): File {
+        directories.exports.mkdirs()
         val sorted = notes.sortedWith(
             compareBy(QuestionNote::originNumber, QuestionNote::createdAt, QuestionNote::id),
         )
         val body = StringBuilder()
-        body.append(paragraph(run("题目笔记", bold = true, size = 32)))
-        body.append(
-            paragraph(
-                run(
-                    "共 ${sorted.size} 条笔记｜涉及 ${sorted.flatMap { it.questionNumbers }.toSet().size} 道题",
-                    color = "64748B",
-                ),
-            ),
-        )
-        if (sorted.isEmpty()) {
-            body.append(paragraph(run("还没有记录笔记。")))
-        }
         sorted.forEachIndexed { index, note ->
-            body.append(paragraph(run("笔记 ${index + 1}", bold = true, size = 27), spacingBefore = 280))
-            body.append(
-                paragraph(
-                    run("记录时间：${noteDate(note.createdAt)}", size = 19, color = "64748B"),
-                ),
-            )
-            note.text.split(Regex("\\r\\n|\\r|\\n")).forEach { line ->
-                body.append(paragraph(run(line)))
-            }
-            body.append(
-                paragraph(
-                    run("记录题目：${questionLabel(note.originNumber, byNumber)}", bold = true, color = "0F766E"),
-                    spacingBefore = 100,
-                ),
-            )
-            byNumber[note.originNumber]?.let { question ->
-                val preview = QuestionSearch.stemText(question).take(160)
-                if (preview.isNotEmpty()) {
-                    body.append(paragraph(run("原题摘要：$preview", size = 19, color = "64748B")))
-                }
-            }
-            val linked = note.linkedNumbers.sorted()
-            if (linked.isNotEmpty()) {
-                body.append(
-                    paragraph(
-                        run(
-                            "关联题目：${linked.joinToString("；") { questionLabel(it, byNumber) }}",
-                            bold = true,
-                            color = "B45309",
-                        ),
-                    ),
-                )
-            }
+            val text = note.text.trim().replace(Regex("\\r\\n|\\r|\\n"), " ")
+            body.append(paragraph(run("${index + 1}、$text（第 ${note.originNumber} 题）")))
         }
         body.append(SECTION_PROPERTIES)
         val file = directories.notesExportFile
         writeAtomically(file, createDocx(body.toString(), StringBuilder(), emptyList()))
         return file
     }
-
-    private fun questionLabel(number: Int, byNumber: Map<Int, Question>): String {
-        val type = byNumber[number]?.type?.let { " [$it]" }.orEmpty()
-        return "第 $number 题$type"
-    }
-
-    private fun noteDate(timestamp: Long): String =
-        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(timestamp))
 
     private fun coreProperties(): String {
         val timestamp = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)

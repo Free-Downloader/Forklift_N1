@@ -404,7 +404,7 @@ class AppStore(
                 _isNotesExporting.value = true
                 try {
                     exportMutex.withLock {
-                        exporter.exportNotes(snapshot, questions)
+                        exporter.exportNotes(snapshot)
                     }
                     lastPersistedNotes = snapshot
                     _lastExportAt.value = System.currentTimeMillis()
@@ -461,7 +461,10 @@ class AppStore(
                 state = state.copy(currentNumber = questions.first().number)
             }
             val notes = loadNotes(directories.notesFile, questions.mapTo(mutableSetOf()) { it.number })
-            AppStore(questions, directories, state, exporter, notes)
+            val store = AppStore(questions, directories, state, exporter, notes)
+            // 升级目录或导出格式后，启动时即用现有 JSON 重建笔记 DOCX。
+            if (notes.isNotEmpty()) store.saveNotesAsync()
+            store
         }
 
         private fun loadNotes(file: File, validNumbers: Set<Int>): List<QuestionNote> {

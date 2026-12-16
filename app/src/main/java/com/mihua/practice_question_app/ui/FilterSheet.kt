@@ -85,8 +85,6 @@ fun QuestionFilterSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        // 内部列表负责滚动；禁用弹窗拖拽可避免大幅惯性上滑时两嵌套手势互相争抢而抖动。
-        sheetGesturesEnabled = false,
         containerColor = Color.White,
     ) {
         Column(
