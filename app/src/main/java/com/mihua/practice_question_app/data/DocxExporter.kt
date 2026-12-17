@@ -67,7 +67,7 @@ class DocxExporter(
         return written
     }
 
-    /** 每条笔记占一个自然换行段落，只保留序号、正文和原题号。 */
+    /** 每条笔记占一个自然换行段落，只保留序号、正文和全部关联题号。 */
     fun exportNotes(notes: List<QuestionNote>): File {
         directories.exports.mkdirs()
         val sorted = notes.sortedWith(
@@ -76,7 +76,8 @@ class DocxExporter(
         val body = StringBuilder()
         sorted.forEachIndexed { index, note ->
             val text = note.text.trim().replace(Regex("\\r\\n|\\r|\\n"), " ")
-            body.append(paragraph(run("${index + 1}、$text（第 ${note.originNumber} 题）")))
+            val numbers = (note.questionNumbers + note.originNumber).sorted().joinToString("、")
+            body.append(paragraph(run("${index + 1}、$text（第 $numbers 题）")))
         }
         body.append(SECTION_PROPERTIES)
         val file = directories.notesExportFile
