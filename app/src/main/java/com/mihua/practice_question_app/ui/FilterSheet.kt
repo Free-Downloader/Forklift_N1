@@ -6,9 +6,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,6 +39,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -48,7 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mihua.practice_question_app.data.AppStore
@@ -70,7 +71,6 @@ fun QuestionFilterSheet(
 ) {
     val state by store.state.collectAsState()
     val tags = remember(state) { store.tags(state) }
-    val screenHeight = LocalConfiguration.current.screenHeightDp
     var draft by remember(state.filterExpression) { mutableStateOf(state.filterExpression) }
     val choices = remember(tags) {
         buildList {
@@ -83,14 +83,19 @@ fun QuestionFilterSheet(
         store.filteredQuestions(state.copy(filterExpression = draft)).size
     }
 
+    val sheetState = rememberModalBottomSheetState()
+    val flingBlocker = rememberExpandedSheetFlingBlocker(sheetState)
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = Color.White,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = (screenHeight * 0.86).dp)
+                .fillMaxHeight()
+                .nestedScroll(flingBlocker)
                 .verticalScroll(rememberScrollState())
                 .padding(start = 18.dp, end = 18.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),

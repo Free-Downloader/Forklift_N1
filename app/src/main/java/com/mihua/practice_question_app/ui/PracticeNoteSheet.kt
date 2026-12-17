@@ -5,9 +5,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -33,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -42,7 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,14 +74,22 @@ fun PracticeNoteSheet(
     val candidates = notes.filter { question.number !in it.questionNumbers }
     val newText = drafts.newText(question.number)
     var showLinks by remember(question.number) { mutableStateOf(false) }
+    var showLinkSearch by remember(question.number) { mutableStateOf(false) }
+    var linkQuery by remember(question.number) { mutableStateOf("") }
     var message by remember(question.number) { mutableStateOf<String?>(null) }
-    val screenHeight = LocalConfiguration.current.screenHeightDp
+    val sheetState = rememberModalBottomSheetState()
+    val flingBlocker = rememberExpandedSheetFlingBlocker(sheetState)
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color.White) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color.White,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = (screenHeight * 0.86).dp)
+                .fillMaxHeight()
+                .nestedScroll(flingBlocker)
                 .verticalScroll(rememberScrollState())
                 .padding(start = 18.dp, end = 18.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -148,15 +158,58 @@ fun PracticeNoteSheet(
             }
             if (showLinks && candidates.isNotEmpty()) {
                 Text("适用于不同题目考同一考点的情况；关联后共用同一份正文。", fontSize = 12.sp, color = TextMuted)
-                candidates.forEach { note ->
-                    LinkNoteCard(
-                        note = note,
-                        onLink = {
-                            if (store.linkNote(note.id, question.number)) {
-                                message = "已关联到第 ${question.number} 题，DOCX 会自动更新。"
+                if (showLinkSearch) {
+                    OutlinedTextField(
+                        value = linkQuery,
+                        onValueChange = { linkQuery = it },
+                        placeholder = { Text("输入笔记内容或原题号") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = {
+                                    showLinkSearch = false
+                                    linkQuery = ""
+                                },
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "关闭搜索")
                             }
                         },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
                     )
+                } else {
+                    OutlinedButton(
+                        onClick = { showLinkSearch = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Filled.Search, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("搜索笔记")
+                    }
+                }
+                val matchedCandidates = if (linkQuery.isBlank()) {
+                    candidates
+                } else {
+                    val query = linkQuery.trim()
+                    candidates.filter { note ->
+                        note.text.contains(query, ignoreCase = true) ||
+                            note.originNumber.toString().contains(query)
+                    }
+                }
+                if (matchedCandidates.isEmpty()) {
+                    Text("没有匹配的笔记", color = TextMuted)
+                } else {
+                    matchedCandidates.forEach { note ->
+                        LinkNoteCard(
+                            note = note,
+                            onLink = {
+                                if (store.linkNote(note.id, question.number)) {
+                                    message = "已关联到第 ${question.number} 题，DOCX 会自动更新。"
+                                }
+                            },
+                        )
+                    }
                 }
             }
 
