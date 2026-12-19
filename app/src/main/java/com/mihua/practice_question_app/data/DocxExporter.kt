@@ -67,7 +67,7 @@ class DocxExporter(
         return written
     }
 
-    /** 每条笔记占一个自然换行段落，只保留序号、正文和全部关联题号。 */
+    /** 每条笔记占一个段落，保留正文中的手动换行，并附上全部关联题号。 */
     fun exportNotes(notes: List<QuestionNote>): File {
         directories.exports.mkdirs()
         val sorted = notes.sortedWith(
@@ -75,9 +75,9 @@ class DocxExporter(
         )
         val body = StringBuilder()
         sorted.forEachIndexed { index, note ->
-            val text = note.text.trim().replace(Regex("\\r\\n|\\r|\\n"), " ")
+            val text = note.text.trim()
             val numbers = (note.questionNumbers + note.originNumber).sorted().joinToString("、")
-            body.append(paragraph(run("${index + 1}、$text（第 $numbers 题）")))
+            body.append(paragraph(noteRun("${index + 1}、$text（第 $numbers 题）")))
         }
         body.append(SECTION_PROPERTIES)
         val file = directories.notesExportFile
@@ -266,6 +266,13 @@ class DocxExporter(
     private fun run(text: String, bold: Boolean = false, size: Int = 22, color: String = "0F172A") =
         "<w:r><w:rPr>${if (bold) "<w:b/>" else ""}<w:color w:val=\"$color\"/><w:sz w:val=\"$size\"/></w:rPr>" +
             "<w:t xml:space=\"preserve\">${escape(text)}</w:t></w:r>"
+
+    private fun noteRun(text: String): String {
+        val content = text.replace(Regex("\\r\\n|\\r"), "\n")
+            .split('\n')
+            .joinToString("<w:br/>") { line -> "<w:t xml:space=\"preserve\">${escape(line)}</w:t>" }
+        return "<w:r><w:rPr><w:color w:val=\"0F172A\"/><w:sz w:val=\"22\"/></w:rPr>$content</w:r>"
+    }
 
     private fun escape(value: String): String {
         // XML 1.0 不允许大部分控制字符和孤立代理项；粘贴的笔记也可能包含这些字符。

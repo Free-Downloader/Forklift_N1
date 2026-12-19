@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -688,11 +689,21 @@ internal fun OptionCard(
             Spacer(Modifier.width(if (compact) 8.dp else 12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 if (option.text.isNotBlank()) {
-                    Text(
-                        text = option.text,
-                        fontSize = if (compact) 14.sp else 16.sp,
-                        lineHeight = if (compact) 19.sp else 24.sp,
-                    )
+                    if (onClick == null) {
+                        SelectionContainer {
+                            Text(
+                                text = option.text,
+                                fontSize = if (compact) 14.sp else 16.sp,
+                                lineHeight = if (compact) 19.sp else 24.sp,
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = option.text,
+                            fontSize = if (compact) 14.sp else 16.sp,
+                            lineHeight = if (compact) 19.sp else 24.sp,
+                        )
+                    }
                 }
                 if (blocks.isNotEmpty()) {
                     ContentBlocks(

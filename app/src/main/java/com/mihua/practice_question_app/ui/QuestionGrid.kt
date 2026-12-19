@@ -49,6 +49,7 @@ fun QuestionNumberGrid(
     currentNumber: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    highlightQuery: String = "",
 ) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 34.dp),
@@ -63,6 +64,7 @@ fun QuestionNumberGrid(
                     number = question.number,
                     status = statusOf(question, state),
                     current = question.number == currentNumber,
+                    highlightQuery = highlightQuery,
                     onClick = { onSelect(question.number) },
                 )
             }
@@ -75,6 +77,7 @@ private fun NumberCircle(
     number: Int,
     status: AnswerStatus,
     current: Boolean,
+    highlightQuery: String,
     onClick: () -> Unit,
 ) {
     val unanswered = status == AnswerStatus.Unanswered
@@ -103,7 +106,7 @@ private fun NumberCircle(
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = number.toString(),
+            text = highlightedText(number.toString(), highlightQuery),
             fontSize = when {
                 digits >= 4 -> 9.sp
                 digits == 3 -> 10.sp

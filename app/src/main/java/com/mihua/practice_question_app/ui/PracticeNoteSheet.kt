@@ -18,10 +18,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -74,7 +77,6 @@ fun PracticeNoteSheet(
     val candidates = notes.filter { question.number !in it.questionNumbers }
     val newText = drafts.newText(question.number)
     var showLinks by remember(question.number) { mutableStateOf(false) }
-    var showLinkSearch by remember(question.number) { mutableStateOf(false) }
     var linkQuery by remember(question.number) { mutableStateOf("") }
     var message by remember(question.number) { mutableStateOf<String?>(null) }
     val sheetState = rememberModalBottomSheetState()
@@ -158,36 +160,22 @@ fun PracticeNoteSheet(
             }
             if (showLinks && candidates.isNotEmpty()) {
                 Text("适用于不同题目考同一考点的情况；关联后共用同一份正文。", fontSize = 12.sp, color = TextMuted)
-                if (showLinkSearch) {
-                    OutlinedTextField(
-                        value = linkQuery,
-                        onValueChange = { linkQuery = it },
-                        placeholder = { Text("输入笔记内容或原题号") },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                        trailingIcon = {
-                            IconButton(
-                                onClick = {
-                                    showLinkSearch = false
-                                    linkQuery = ""
-                                },
-                            ) {
-                                Icon(Icons.Filled.Close, contentDescription = "关闭搜索")
+                OutlinedTextField(
+                    value = linkQuery,
+                    onValueChange = { linkQuery = it },
+                    placeholder = { Text("搜索笔记内容或原题号") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (linkQuery.isNotEmpty()) {
+                            IconButton(onClick = { linkQuery = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = "清空搜索")
                             }
-                        },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                } else {
-                    OutlinedButton(
-                        onClick = { showLinkSearch = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Filled.Search, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("搜索笔记")
-                    }
-                }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                )
                 val matchedCandidates = if (linkQuery.isBlank()) {
                     candidates
                 } else {
@@ -203,6 +191,7 @@ fun PracticeNoteSheet(
                     matchedCandidates.forEach { note ->
                         LinkNoteCard(
                             note = note,
+                            query = linkQuery,
                             onLink = {
                                 if (store.linkNote(note.id, question.number)) {
                                     message = "已关联到第 ${question.number} 题，DOCX 会自动更新。"
@@ -247,6 +236,7 @@ private fun CurrentNoteCard(
 ) {
     val editing = drafts.isEditing(note.id)
     val editText = drafts.editText(note.id)
+    var showDeleteDialog by remember(note.id) { mutableStateOf(false) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -300,6 +290,14 @@ private fun CurrentNoteCard(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    TextButton(
+                        onClick = { showDeleteDialog = true },
+                        colors = ButtonDefaults.textButtonColors(contentColor = Danger),
+                    ) {
+                        Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("删除笔记")
+                    }
                     TextButton(onClick = { drafts.startEditing(note) }) {
                         Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -318,10 +316,45 @@ private fun CurrentNoteCard(
             }
         }
     }
+
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            title = { Text("删除这条笔记？") },
+            text = {
+                Text(
+                    if (note.questionNumbers.size > 1) {
+                        "这条笔记关联第 ${note.questionNumbers.sorted().joinToString("、")} 题，删除后将从所有这些题目中移除，且无法恢复。DOCX 会自动更新。"
+                    } else {
+                        "删除后将无法恢复，DOCX 会自动更新。"
+                    },
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteDialog = false
+                        if (store.deleteNote(note.id)) {
+                            drafts.finishEditing(note.id)
+                            onMessage("笔记已删除，DOCX 会自动更新。")
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Danger,
+                        contentColor = Color.White,
+                    ),
+                ) { Text("确认删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) { Text("取消") }
+            },
+        )
+    }
 }
 
 @Composable
-private fun LinkNoteCard(note: QuestionNote, onLink: () -> Unit) {
+private fun LinkNoteCard(note: QuestionNote, query: String, onLink: () -> Unit) {
+    val keywords = listOf(query.trim()).filter(String::isNotEmpty)
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -330,10 +363,14 @@ private fun LinkNoteCard(note: QuestionNote, onLink: () -> Unit) {
     ) {
         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("记录于第 ${note.originNumber} 题", color = Teal, fontSize = 12.sp)
+                Text(
+                    text = highlightedText("记录于第 ${note.originNumber} 题", keywords),
+                    color = Teal,
+                    fontSize = 12.sp,
+                )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    note.text,
+                    text = highlightedText(note.text, keywords),
                     fontSize = 13.sp,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,

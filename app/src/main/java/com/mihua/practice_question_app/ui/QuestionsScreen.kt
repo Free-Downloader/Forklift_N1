@@ -149,6 +149,7 @@ fun QuestionsScreen(
                         questions = questions,
                         state = state,
                         currentNumber = state.currentNumber,
+                        highlightQuery = query,
                         onSelect = { number ->
                             store.setCurrent(number)
                             onOpen()

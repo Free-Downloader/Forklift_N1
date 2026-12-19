@@ -167,7 +167,11 @@ fun PracticeSearchSheet(
                     verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     items(results, key = Question::number) { question ->
-                        SearchResultCard(question = question, onClick = { onSelect(question.number) })
+                        SearchResultCard(
+                            question = question,
+                            query = controller.query,
+                            onClick = { onSelect(question.number) },
+                        )
                     }
                 }
             }
@@ -176,7 +180,22 @@ fun PracticeSearchSheet(
 }
 
 @Composable
-private fun SearchResultCard(question: Question, onClick: () -> Unit) {
+private fun SearchResultCard(question: Question, query: String, onClick: () -> Unit) {
+    val keywords = QuestionSearch.keywords(query)
+    val matchedOptions = question.options.mapNotNull { option ->
+        val text = buildList {
+            add(option.text)
+            (option.images + option.extra).forEach { block ->
+                if (!block.isImage) add(block.text.orEmpty())
+            }
+        }.filter(String::isNotBlank).joinToString(" ")
+        if (text.isNotBlank() && keywords.any { text.contains(it, ignoreCase = true) }) {
+            option.key to text
+        } else {
+            null
+        }
+    }
+
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         shape = RoundedCornerShape(12.dp),
@@ -192,11 +211,23 @@ private fun SearchResultCard(question: Question, onClick: () -> Unit) {
                 Text("点击跳转", color = Teal, fontSize = 12.sp)
             }
             Text(
-                text = QuestionSearch.stemText(question).ifEmpty { "（图片题）" },
+                text = highlightedText(
+                    QuestionSearch.stemText(question).ifEmpty { "（图片题）" },
+                    keywords,
+                ),
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
                 fontSize = 14.sp,
             )
+            matchedOptions.forEach { (key, text) ->
+                Text(
+                    text = highlightedText("$key. $text", keywords),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    fontSize = 13.sp,
+                    color = TextMuted,
+                )
+            }
         }
     }
 }

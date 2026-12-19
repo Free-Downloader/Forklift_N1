@@ -2,8 +2,13 @@ package com.mihua.practice_question_app.data
 
 /** 只检索题干和选项文字，不检索题号、图片路径或解析。 */
 object QuestionSearch {
+    fun keywords(rawQuery: String): List<String> = rawQuery.trim()
+        .split(Regex("\\s+"))
+        .filter { it.isNotEmpty() }
+        .distinctBy { it.lowercase() }
+
     fun search(questions: List<Question>, rawQuery: String): List<Question> {
-        val keywords = rawQuery.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val keywords = keywords(rawQuery)
         if (keywords.isEmpty()) return emptyList()
         return questions.filter { question ->
             val haystack = searchableText(question)

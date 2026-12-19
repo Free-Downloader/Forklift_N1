@@ -203,6 +203,23 @@ class AppStore(
         return updated
     }
 
+    /** 删除整条笔记及其全部题目关联，并通过同一链路保存 JSON、更新 DOCX。 */
+    fun deleteNote(id: String): Boolean {
+        var deleted = false
+        _notes.update { notes ->
+            notes.filterNot { note ->
+                if (note.id == id) {
+                    deleted = true
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        if (deleted) saveNotesAsync()
+        return deleted
+    }
+
     /** 将已有笔记关联到另一道题，不复制正文，也不改变原记录题。 */
     fun linkNote(id: String, number: Int): Boolean {
         if (questions.none { it.number == number }) return false
