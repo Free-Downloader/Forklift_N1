@@ -124,8 +124,8 @@ internal class ExamController(
 
     val inProgress: Boolean by derivedStateOf { session?.submitted == false }
 
-    fun start(questions: List<Question>) {
-        saved = Exam.createSession(questions).toJson()
+    fun start(questions: List<Question>, records: List<ExamRecord>) {
+        saved = Exam.createSession(questions, records).toJson()
         index = 0
         reviewing = false
         viewingHistory = false
@@ -160,7 +160,7 @@ internal class ExamController(
         viewingHistory = true
     }
 
-    fun closeHistory() {
+    fun returnToIntro() {
         saved = ""
         index = 0
         reviewing = false
@@ -192,7 +192,7 @@ internal fun ExamScreen(store: AppStore, controller: ExamController) {
         session == null || paper.isEmpty() -> ExamIntro(
             available = available,
             records = records,
-            onStart = { controller.start(store.questions) },
+            onStart = { controller.start(store.questions, records) },
             onOpenRecord = controller::openRecord,
         )
         controller.reviewing -> ExamReview(
@@ -205,8 +205,9 @@ internal fun ExamScreen(store: AppStore, controller: ExamController) {
             paper = paper,
             session = session,
             onReview = controller::openReview,
-            onRetake = { controller.start(store.questions) },
-            onBack = if (controller.viewingHistory) controller::closeHistory else null,
+            onRetake = { controller.start(store.questions, records) },
+            onBack = controller::returnToIntro,
+            backLabel = if (controller.viewingHistory) "返回考试记录" else "返回考试首页",
         )
         else -> ExamAnswering(
             paper = paper,
@@ -261,7 +262,8 @@ private fun ExamIntro(
                             "· 每题 1 分，共 ${Exam.plan().sumOf { it.second }} 分，${Exam.PASS_SCORE} 分及格",
                             fontSize = 15.sp,
                         )
-                        Text("· 题目选项随机打乱，多选题必须全部选对才得分", fontSize = 15.sp)
+                        Text("· 选择题保持原始选项顺序，多选题必须全部选对才得分", fontSize = 15.sp)
+                        Text("· 根据历史出现次数与作答结果动态抽题，错题优先、答对降权", fontSize = 15.sp)
                         Text("· 全部作答并交卷后自动保存考试记录，可随时回顾", fontSize = 15.sp)
                     }
                 }
@@ -611,7 +613,8 @@ private fun ExamResult(
     session: ExamSession,
     onReview: () -> Unit,
     onRetake: () -> Unit,
-    onBack: (() -> Unit)? = null,
+    onBack: () -> Unit,
+    backLabel: String,
 ) {
     val score = remember(paper, session) { Exam.score(paper, session.selections) }
     val passed = score >= Exam.PASS_SCORE
@@ -698,10 +701,8 @@ private fun ExamResult(
                     }
                 }
             }
-            if (onBack != null) {
-                OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
-                    Text("返回考试记录")
-                }
+            OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
+                Text(backLabel)
             }
             OutlinedButton(onClick = onReview, modifier = Modifier.fillMaxWidth()) {
                 Text("回顾题目")
@@ -776,7 +777,6 @@ private fun ExamReview(
                             state = state,
                             position = position,
                             question = question,
-                            session = session,
                             selected = session.selections[question.number].orEmpty(),
                             compact = compact,
                             imageMaxHeight = optionImageMaxHeight(
@@ -818,16 +818,13 @@ private fun ReviewCard(
     state: PracticeState,
     position: Int,
     question: Question,
-    session: ExamSession,
     selected: Set<String>,
     compact: Boolean,
     imageMaxHeight: Dp,
     onNewTag: () -> Unit,
 ) {
     val correct = Exam.isCorrect(question, selected)
-    val orderedOptions = remember(question, session.optionOrders) {
-        Exam.orderedOptions(question, session)
-    }
+    val orderedOptions = question.displayOptions
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -895,7 +892,7 @@ private fun ReviewCard(
                 )
             }
             Text(
-                text = "你的答案：${Exam.displayAnswer(question, selected, session)}　正确答案：${Exam.displayAnswer(question, question.correctKeys, session)}",
+                text = "你的答案：${Exam.displayOriginalAnswer(question, selected)}　正确答案：${Exam.displayOriginalAnswer(question, question.correctKeys)}",
                 fontSize = if (compact) 13.sp else 14.sp,
                 fontWeight = FontWeight.Bold,
                 color = if (correct) Success else Danger,
