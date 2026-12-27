@@ -565,7 +565,7 @@ internal fun QuestionStemCard(stem: List<ContentBlock>, compact: Boolean) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TagSelector(
+internal fun TagSelector(
     store: AppStore,
     state: PracticeState,
     question: Question,
@@ -640,6 +640,7 @@ internal fun OptionCard(
     wrong: Boolean,
     imageMaxHeight: Dp,
     onClick: (() -> Unit)?,
+    displayKey: String = option.key,
 ) {
     val color = when {
         correct -> Success
@@ -680,8 +681,8 @@ internal fun OptionCard(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = option.key,
-                    fontSize = if (option.key.length > 1) 10.sp else if (compact) 12.sp else 14.sp,
+                    text = displayKey,
+                    fontSize = if (displayKey.length > 1) 10.sp else if (compact) 12.sp else 14.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (selected || correct || wrong) Color.White else TextSecondary,
                 )

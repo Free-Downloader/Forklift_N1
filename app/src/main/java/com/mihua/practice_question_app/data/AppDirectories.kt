@@ -12,6 +12,7 @@ class AppDirectories(val root: File) {
     val exports = File(root, "导出文档")
     val stateFile = File(data, "刷题进度.json")
     val notesFile = File(data, "题目笔记.json")
+    val examRecordsFile = File(data, "考试记录.json")
     val notesExportFile = File(exports, "题目笔记.docx")
 
     private val legacyExports = File(root, "分类题目")

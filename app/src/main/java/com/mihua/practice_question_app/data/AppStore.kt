@@ -25,18 +25,26 @@ class AppStore(
     initialState: PracticeState,
     private val exporter: DocxExporter,
     initialNotes: List<QuestionNote> = emptyList(),
+    initialExamRecords: List<ExamRecord> = emptyList(),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val saveMutex = Mutex()
     private val notesSaveMutex = Mutex()
+    private val examRecordsSaveMutex = Mutex()
     private val exportMutex = Mutex()
     private var lastPersistedNotes: List<QuestionNote>? = null
+    private var lastPersistedExamRecords: List<ExamRecord>? = null
 
     private val _state = MutableStateFlow(initialState)
     val state: StateFlow<PracticeState> = _state.asStateFlow()
 
     private val _notes = MutableStateFlow(initialNotes)
     val notes: StateFlow<List<QuestionNote>> = _notes.asStateFlow()
+
+    private val _examRecords = MutableStateFlow(
+        initialExamRecords.sortedByDescending { it.session.submittedAt },
+    )
+    val examRecords: StateFlow<List<ExamRecord>> = _examRecords.asStateFlow()
 
     private val _isExporting = MutableStateFlow(false)
     val isExporting: StateFlow<Boolean> = _isExporting.asStateFlow()
@@ -149,6 +157,22 @@ class AppStore(
     fun clearAnswer(number: Int) {
         _state.update { it.copy(answers = it.answers - number) }
         touch()
+    }
+
+    /** 仅保存全部题目均已作答的已交卷考试，同一考试重复提交不会生成重复记录。 */
+    fun recordExam(session: ExamSession): Boolean {
+        if (!session.submitted || !session.isComplete) return false
+        val byNumber = questions.associateBy { it.number }
+        val paper = session.numbers.mapNotNull { byNumber[it] }
+        if (paper.size != session.numbers.size || paper.map { it.number }.toSet().size != paper.size) return false
+        if (_examRecords.value.any { it.session.id == session.id }) return false
+
+        val record = ExamRecord(session, Exam.score(paper, session.selections))
+        _examRecords.update { records ->
+            (listOf(record) + records).sortedByDescending { it.session.submittedAt }
+        }
+        saveExamRecordsAsync()
+        return true
     }
 
     /** 只清除当前集合范围内的答题进度，并将起点重置到该范围第一题。 */
@@ -394,6 +418,25 @@ class AppStore(
         }
     }
 
+    private fun saveExamRecordsAsync() {
+        scope.launch {
+            examRecordsSaveMutex.withLock {
+                val snapshot = _examRecords.value
+                if (snapshot == lastPersistedExamRecords) return@withLock
+                val content = JSONObject()
+                    .put("version", 1)
+                    .put("records", org.json.JSONArray().apply {
+                        snapshot.forEach { put(it.toJson()) }
+                    })
+                    .toString()
+                runCatching {
+                    writeAtomically(directories.examRecordsFile, content)
+                    lastPersistedExamRecords = snapshot
+                }.onFailure { Log.e(TAG, "保存考试记录失败", it) }
+            }
+        }
+    }
+
     private fun saveNotesAsync() {
         scope.launch {
             // 串行读取同一快照并依次写 JSON、DOCX，杜绝较旧任务后完成而覆盖新笔记。
@@ -478,10 +521,32 @@ class AppStore(
                 state = state.copy(currentNumber = questions.first().number)
             }
             val notes = loadNotes(directories.notesFile, questions.mapTo(mutableSetOf()) { it.number })
-            val store = AppStore(questions, directories, state, exporter, notes)
+            val examRecords = loadExamRecords(directories.examRecordsFile, questions)
+            val store = AppStore(questions, directories, state, exporter, notes, examRecords)
             // 升级目录或导出格式后，启动时即用现有 JSON 重建笔记 DOCX。
             if (notes.isNotEmpty()) store.saveNotesAsync()
             store
+        }
+
+        private fun loadExamRecords(file: File, questions: List<Question>): List<ExamRecord> {
+            if (!file.exists()) return emptyList()
+            return try {
+                val array = JSONObject(file.readText(Charsets.UTF_8)).optJSONArray("records")
+                val byNumber = questions.associateBy { it.number }
+                buildList<ExamRecord> {
+                    for (index in 0 until (array?.length() ?: 0)) {
+                        val record = array?.optJSONObject(index)?.let(ExamRecord::fromJson) ?: continue
+                        val session = record.session
+                        val paper = session.numbers.mapNotNull { byNumber[it] }
+                        if (!session.submitted || !session.isComplete || paper.size != session.numbers.size) continue
+                        if (this.any { existing -> existing.session.id == record.session.id }) continue
+                        add(record.copy(score = Exam.score(paper, session.selections)))
+                    }
+                }.sortedByDescending { it.session.submittedAt }
+            } catch (error: Exception) {
+                file.copyTo(File("${file.path}.损坏备份"), overwrite = true)
+                emptyList()
+            }
         }
 
         private fun loadNotes(file: File, validNumbers: Set<Int>): List<QuestionNote> {

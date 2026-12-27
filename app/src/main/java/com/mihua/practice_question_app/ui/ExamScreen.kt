@@ -44,6 +44,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,11 +53,13 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -73,7 +77,9 @@ import androidx.compose.ui.unit.sp
 import com.mihua.practice_question_app.data.AppStore
 import com.mihua.practice_question_app.data.ContentBlock
 import com.mihua.practice_question_app.data.Exam
+import com.mihua.practice_question_app.data.ExamRecord
 import com.mihua.practice_question_app.data.ExamSession
+import com.mihua.practice_question_app.data.PracticeState
 import com.mihua.practice_question_app.data.Question
 import com.mihua.practice_question_app.ui.theme.AppBackground
 import com.mihua.practice_question_app.ui.theme.CardBorder
@@ -88,6 +94,10 @@ import com.mihua.practice_question_app.ui.theme.TextPrimary
 import com.mihua.practice_question_app.ui.theme.TextSecondary
 import com.mihua.practice_question_app.ui.theme.Warning
 import com.mihua.practice_question_app.ui.theme.WarningSoft
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * 考试状态放在 HomeShell 这一层，切换底部导航时不会被销毁，可随时切回继续作答。
@@ -97,12 +107,15 @@ internal class ExamController(
     initialSaved: String = "",
     initialIndex: Int = 0,
     initialReviewing: Boolean = false,
+    initialViewingHistory: Boolean = false,
 ) {
     var saved by mutableStateOf(initialSaved)
         private set
     var index by mutableIntStateOf(initialIndex)
         private set
     var reviewing by mutableStateOf(initialReviewing)
+        private set
+    var viewingHistory by mutableStateOf(initialViewingHistory)
         private set
 
     val session: ExamSession? by derivedStateOf {
@@ -112,17 +125,20 @@ internal class ExamController(
     val inProgress: Boolean by derivedStateOf { session?.submitted == false }
 
     fun start(questions: List<Question>) {
-        saved = ExamSession(Exam.buildPaper(questions).map { it.number }).toJson()
+        saved = Exam.createSession(questions).toJson()
         index = 0
         reviewing = false
+        viewingHistory = false
     }
 
     fun select(number: Int, keys: Set<String>) {
         session?.let { saved = it.withSelection(number, keys).toJson() }
     }
 
-    fun submit() {
-        session?.let { saved = it.copy(submitted = true).toJson() }
+    fun submit(now: Long = System.currentTimeMillis()): ExamSession? {
+        val submitted = session?.copy(submitted = true, submittedAt = now) ?: return null
+        saved = submitted.toJson()
+        return submitted
     }
 
     fun goTo(position: Int) {
@@ -136,26 +152,51 @@ internal class ExamController(
     fun closeReview() {
         reviewing = false
     }
+
+    fun openRecord(record: ExamRecord) {
+        saved = record.session.toJson()
+        index = 0
+        reviewing = false
+        viewingHistory = true
+    }
+
+    fun closeHistory() {
+        saved = ""
+        index = 0
+        reviewing = false
+        viewingHistory = false
+    }
 }
 
 internal val ExamControllerSaver: Saver<ExamController, Any> = listSaver(
-    save = { listOf(it.saved, it.index, it.reviewing) },
-    restore = { ExamController(it[0] as String, it[1] as Int, it[2] as Boolean) },
+    save = { listOf(it.saved, it.index, it.reviewing, it.viewingHistory) },
+    restore = {
+        ExamController(
+            initialSaved = it[0] as String,
+            initialIndex = it[1] as Int,
+            initialReviewing = it[2] as Boolean,
+            initialViewingHistory = it.getOrNull(3) as? Boolean ?: false,
+        )
+    },
 )
 
 @Composable
 internal fun ExamScreen(store: AppStore, controller: ExamController) {
     val byNumber = remember(store) { store.questions.associateBy { it.number } }
     val available = remember(store) { store.questions.groupingBy { it.type }.eachCount() }
+    val records by store.examRecords.collectAsState()
     val session = controller.session
     val paper = remember(session, byNumber) { session?.numbers?.mapNotNull { byNumber[it] }.orEmpty() }
 
     when {
         session == null || paper.isEmpty() -> ExamIntro(
             available = available,
+            records = records,
             onStart = { controller.start(store.questions) },
+            onOpenRecord = controller::openRecord,
         )
         controller.reviewing -> ExamReview(
+            store = store,
             paper = paper,
             session = session,
             onBack = controller::closeReview,
@@ -165,6 +206,7 @@ internal fun ExamScreen(store: AppStore, controller: ExamController) {
             session = session,
             onReview = controller::openReview,
             onRetake = { controller.start(store.questions) },
+            onBack = if (controller.viewingHistory) controller::closeHistory else null,
         )
         else -> ExamAnswering(
             paper = paper,
@@ -172,56 +214,128 @@ internal fun ExamScreen(store: AppStore, controller: ExamController) {
             index = controller.index.coerceIn(0, paper.lastIndex),
             onIndexChange = controller::goTo,
             onSelect = controller::select,
-            onSubmit = controller::submit,
+            onSubmit = { controller.submit()?.let(store::recordExam) },
         )
     }
 }
 
 @Composable
-private fun ExamIntro(available: Map<String, Int>, onStart: () -> Unit) {
+private fun ExamIntro(
+    available: Map<String, Int>,
+    records: List<ExamRecord>,
+    onStart: () -> Unit,
+    onOpenRecord: (ExamRecord) -> Unit,
+) {
     Box(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding(),
         contentAlignment = Alignment.TopCenter,
     ) {
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .widthIn(max = 720.dp)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
+                .fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("模拟考试", style = MaterialTheme.typography.headlineSmall)
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                border = BorderStroke(1.dp, CardBorder),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+            item {
+                Text("模拟考试", style = MaterialTheme.typography.headlineSmall)
+            }
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    border = BorderStroke(1.dp, CardBorder),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                 ) {
-                    Exam.plan().forEach { (type, count) ->
-                        Text("· $type $count 道（题库现有 ${available[type] ?: 0} 道）", fontSize = 15.sp)
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Exam.plan().forEach { (type, count) ->
+                            Text("· $type $count 道（题库现有 ${available[type] ?: 0} 道）", fontSize = 15.sp)
+                        }
+                        Text(
+                            "· 每题 1 分，共 ${Exam.plan().sumOf { it.second }} 分，${Exam.PASS_SCORE} 分及格",
+                            fontSize = 15.sp,
+                        )
+                        Text("· 题目选项随机打乱，多选题必须全部选对才得分", fontSize = 15.sp)
+                        Text("· 全部作答并交卷后自动保存考试记录，可随时回顾", fontSize = 15.sp)
                     }
-                    Text(
-                        "· 每题 1 分，共 ${Exam.plan().sumOf { it.second }} 分，${Exam.PASS_SCORE} 分及格",
-                        fontSize = 15.sp,
-                    )
-                    Text("· 多选题必须全部选对才得分，少选、错选不给分", fontSize = 15.sp)
-                    Text("· 交卷后给出成绩，并可回顾全部题目", fontSize = 15.sp)
                 }
             }
-            Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) {
-                Text("开始考试")
+            item {
+                Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) {
+                    Text("开始考试")
+                }
+            }
+            item {
+                Text(
+                    text = "考试记录（${records.size}）",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+            if (records.isEmpty()) {
+                item {
+                    Text(
+                        "暂无记录。只有全部题目都已作答的完整考试才会保存。",
+                        color = TextMuted,
+                        fontSize = 14.sp,
+                    )
+                }
+            } else {
+                items(records, key = { it.session.id }) { record ->
+                    ExamRecordRow(record = record, onClick = { onOpenRecord(record) })
+                }
             }
         }
     }
 }
+
+@Composable
+private fun ExamRecordRow(record: ExamRecord, onClick: () -> Unit) {
+    val passed = record.score >= Exam.PASS_SCORE
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        border = BorderStroke(1.dp, CardBorder),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = formatExamTime(record.session.submittedAt),
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 15.sp,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "答对 ${record.score} / ${record.session.numbers.size} 题 · 点击查看",
+                    color = TextMuted,
+                    fontSize = 13.sp,
+                )
+            }
+            Text(
+                text = "${record.score} 分",
+                color = if (passed) Success else Danger,
+                fontWeight = FontWeight.Bold,
+                fontSize = 22.sp,
+            )
+        }
+    }
+}
+
+private fun formatExamTime(timestamp: Long): String =
+    SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(timestamp))
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -240,10 +354,13 @@ private fun ExamAnswering(
     var showSheet by remember { mutableStateOf(false) }
     var showSubmit by remember { mutableStateOf(false) }
     val selected = session.selections[question.number].orEmpty()
+    val orderedOptions = remember(question, session.optionOrders) {
+        Exam.orderedOptions(question, session)
+    }
     val imageHeight = optionImageMaxHeight(
         screenHeightDp = screenHeight,
         compact = compact,
-        imageOptions = question.displayOptions.count { option ->
+        imageOptions = orderedOptions.count { option ->
             option.images.isNotEmpty() || option.extra.any(ContentBlock::isImage)
         },
     )
@@ -279,7 +396,7 @@ private fun ExamAnswering(
                         TypeBadge(question.type)
                         Spacer(Modifier.weight(1f))
                         Text(
-                            text = "已答 ${session.selections.size}",
+                            text = "已答 ${session.answeredCount}",
                             fontSize = 12.sp,
                             color = TextMuted,
                         )
@@ -305,7 +422,7 @@ private fun ExamAnswering(
                                 modifier = Modifier.padding(bottom = 5.dp),
                             )
                         }
-                        question.displayOptions.forEach { option ->
+                        orderedOptions.forEachIndexed { position, option ->
                             OptionCard(
                                 option = option,
                                 compact = compact,
@@ -313,6 +430,7 @@ private fun ExamAnswering(
                                 correct = false,
                                 wrong = false,
                                 imageMaxHeight = imageHeight,
+                                displayKey = Exam.displayKey(question, position, option),
                                 onClick = {
                                     val keys = if (question.isMultiple) {
                                         if (selected.contains(option.key)) {
@@ -399,7 +517,7 @@ private fun ExamAnswering(
                     Text("答题卡", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.weight(1f))
                     Text(
-                        text = "已答 ${session.selections.size} / ${paper.size}",
+                        text = "已答 ${session.answeredCount} / ${paper.size}",
                         fontSize = 12.sp,
                         color = TextMuted,
                     )
@@ -439,9 +557,9 @@ private fun ExamAnswering(
             text = {
                 Text(
                     if (unanswered > 0) {
-                        "还有 $unanswered 题未作答，交卷后不能修改答案。"
+                        "还有 $unanswered 题未作答，交卷后不能修改答案，本次考试也不会计入考试记录。"
                     } else {
-                        "已答完全部题目，交卷后不能修改答案。"
+                        "已答完全部题目，交卷后不能修改答案，本次考试将保存到考试记录。"
                     },
                 )
             },
@@ -493,6 +611,7 @@ private fun ExamResult(
     session: ExamSession,
     onReview: () -> Unit,
     onRetake: () -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
     val score = remember(paper, session) { Exam.score(paper, session.selections) }
     val passed = score >= Exam.PASS_SCORE
@@ -557,12 +676,31 @@ private fun ExamResult(
                     }
                     if (unanswered > 0) {
                         Text(
-                            text = "未作答 $unanswered 题",
+                            text = "未作答 $unanswered 题，本次考试未计入考试记录",
                             fontSize = 12.sp,
                             color = TextMuted,
                             modifier = Modifier.padding(top = 4.dp),
                         )
+                    } else {
+                        Text(
+                            text = "全部题目已作答 · 已保存到考试记录",
+                            fontSize = 12.sp,
+                            color = Success,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
                     }
+                    if (session.submittedAt > 0) {
+                        Text(
+                            text = "交卷时间：${formatExamTime(session.submittedAt)}",
+                            fontSize = 12.sp,
+                            color = TextMuted,
+                        )
+                    }
+                }
+            }
+            if (onBack != null) {
+                OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
+                    Text("返回考试记录")
                 }
             }
             OutlinedButton(onClick = onReview, modifier = Modifier.fillMaxWidth()) {
@@ -577,13 +715,18 @@ private fun ExamResult(
 
 @Composable
 private fun ExamReview(
+    store: AppStore,
     paper: List<Question>,
     session: ExamSession,
     onBack: () -> Unit,
 ) {
+    val state by store.state.collectAsState()
     val compact = LocalConfiguration.current.screenWidthDp < 600
     val screenHeight = LocalConfiguration.current.screenHeightDp
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     var wrongOnly by rememberSaveable { mutableStateOf(false) }
+    var newTagFor by remember { mutableStateOf<Question?>(null) }
     val items = remember(paper, session, wrongOnly) {
         paper.mapIndexed { position, question -> position to question }
             .filter { (_, question) ->
@@ -591,7 +734,10 @@ private fun ExamReview(
             }
     }
 
-    Scaffold(containerColor = AppBackground) { padding ->
+    Scaffold(
+        containerColor = AppBackground,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { padding ->
         Column(
             modifier = Modifier
                 .padding(padding)
@@ -626,8 +772,11 @@ private fun ExamReview(
                 ) {
                     items(items, key = { it.first }) { (position, question) ->
                         ReviewCard(
+                            store = store,
+                            state = state,
                             position = position,
                             question = question,
+                            session = session,
                             selected = session.selections[question.number].orEmpty(),
                             compact = compact,
                             imageMaxHeight = optionImageMaxHeight(
@@ -637,23 +786,48 @@ private fun ExamReview(
                                     option.images.isNotEmpty() || option.extra.any(ContentBlock::isImage)
                                 },
                             ),
+                            onNewTag = { newTagFor = question },
                         )
                     }
                 }
             }
         }
     }
+
+    newTagFor?.let { question ->
+        TagNameDialog(
+            title = "新建标签",
+            confirmText = "创建并添加",
+            onDismiss = { newTagFor = null },
+            onConfirm = { name ->
+                val tag = store.createTag(name)
+                if (tag == null) {
+                    scope.launch { snackbarHostState.showSnackbar("标签名为空或已存在") }
+                } else {
+                    store.setTag(question.number, tag.id, true)
+                    newTagFor = null
+                }
+            },
+        )
+    }
 }
 
 @Composable
 private fun ReviewCard(
+    store: AppStore,
+    state: PracticeState,
     position: Int,
     question: Question,
+    session: ExamSession,
     selected: Set<String>,
     compact: Boolean,
     imageMaxHeight: Dp,
+    onNewTag: () -> Unit,
 ) {
     val correct = Exam.isCorrect(question, selected)
+    val orderedOptions = remember(question, session.optionOrders) {
+        Exam.orderedOptions(question, session)
+    }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -687,6 +861,18 @@ private fun ReviewCard(
                     },
                 )
             }
+            Text(
+                text = "题目标签",
+                fontSize = 12.sp,
+                color = TextMuted,
+                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+            )
+            TagSelector(
+                store = store,
+                state = state,
+                question = question,
+                onNewTag = onNewTag,
+            )
             Spacer(Modifier.height(6.dp))
             ContentBlocks(
                 blocks = question.stem,
@@ -696,7 +882,7 @@ private fun ReviewCard(
                 ),
             )
             Spacer(Modifier.height(2.dp))
-            question.displayOptions.forEach { option ->
+            orderedOptions.forEachIndexed { optionPosition, option ->
                 OptionCard(
                     option = option,
                     compact = compact,
@@ -705,10 +891,11 @@ private fun ReviewCard(
                     wrong = selected.contains(option.key) && !question.correctKeys.contains(option.key),
                     imageMaxHeight = imageMaxHeight,
                     onClick = null,
+                    displayKey = Exam.displayKey(question, optionPosition, option),
                 )
             }
             Text(
-                text = "你的答案：${selected.sorted().joinToString("").ifEmpty { "未作答" }}　正确答案：${question.answer}",
+                text = "你的答案：${Exam.displayAnswer(question, selected, session)}　正确答案：${Exam.displayAnswer(question, question.correctKeys, session)}",
                 fontSize = if (compact) 13.sp else 14.sp,
                 fontWeight = FontWeight.Bold,
                 color = if (correct) Success else Danger,
