@@ -285,7 +285,7 @@ private fun ExamIntro(
                             fontSize = 15.sp,
                         )
                         Text("· 单选题、多选题选项随机打乱，判断题保持原始顺序", fontSize = 15.sp)
-                        Text("· 按全部历史记录均衡抽题，错题未答对前持续加权", fontSize = 15.sp)
+                        Text("· 按全部历史记录均衡抽题，错题加权随答对逐次降低", fontSize = 15.sp)
                         Text("· 多选题必须全部选对才得分，完整交卷后保存考试记录", fontSize = 15.sp)
                     }
                 }
@@ -461,7 +461,7 @@ private fun ExamQuestionStatsRow(number: Int, stats: ExamQuestionStats) {
                 )
                 if (stats.needsReview) {
                     Text(
-                        "待复习 · 答错后已漏抽 ${stats.skippedSinceWrong} 场",
+                        "待复习 · 剩余加权 ${stats.wrongWeightRemaining} · 漏抽 ${stats.skippedSinceWrong} 场",
                         color = Danger,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(top = 3.dp),

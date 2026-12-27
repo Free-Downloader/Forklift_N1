@@ -11,13 +11,14 @@ data class ExamQuestionStats(
     val wrongCount: Int = 0,
     val needsReview: Boolean = false,
     val skippedSinceWrong: Int = 0,
+    val wrongWeightRemaining: Int = 0,
 )
 
 /** 模拟考试的全历史权重组卷、选项顺序与评分。 */
 object Exam {
     const val PASS_SCORE = 70
 
-    private const val WRONG_WEIGHT = 6.0
+    private const val WRONG_WEIGHT = 6
     private const val SKIPPED_WRONG_BONUS = 1.5
     private val PLAN = listOf("单选题" to 50, "判断题" to 30, "多选题" to 20)
 
@@ -25,7 +26,7 @@ object Exam {
 
     /**
      * 每个题型独立加权并无重复抽样。累计出现次数低于题型平均值时提高均衡权重；
-     * 普通题按累计正确率降权，待复习错题额外加权，且每漏抽一场继续增加权重。
+     * 普通题按累计正确率降权，错题每次答对抵消 1 点额外权重，漏抽场次继续增加权重。
      */
     fun buildPaper(
         questions: List<Question>,
@@ -38,7 +39,7 @@ object Exam {
         }
     }
 
-    /** 汇总全部考试记录；错题未再次答对前持续等待加权，漏抽场次不会因换场考试而清零。 */
+    /** 汇总全部考试记录；错题 6 点加权由后续答对逐次抵消，再次答错会重置为 6 点。 */
     fun questionStats(
         questions: List<Question>,
         records: List<ExamRecord>,
@@ -47,8 +48,8 @@ object Exam {
             var appearances: Int = 0,
             var correctCount: Int = 0,
             var wrongCount: Int = 0,
-            var needsReview: Boolean = false,
             var skippedSinceWrong: Int = 0,
+            var wrongWeightRemaining: Int = 0,
         )
 
         val stats = questions.associate { it.number to MutableStats() }
@@ -61,17 +62,17 @@ object Exam {
             questions.forEach { question ->
                 val current = stats.getValue(question.number)
                 if (question.number !in paperNumbers) {
-                    if (current.needsReview) current.skippedSinceWrong++
+                    if (current.wrongWeightRemaining > 0) current.skippedSinceWrong++
                     return@forEach
                 }
                 current.appearances++
                 if (isCorrect(question, record.session.selections[question.number].orEmpty())) {
                     current.correctCount++
-                    current.needsReview = false
+                    if (current.wrongWeightRemaining > 0) current.wrongWeightRemaining--
                     current.skippedSinceWrong = 0
                 } else {
                     current.wrongCount++
-                    current.needsReview = true
+                    current.wrongWeightRemaining = WRONG_WEIGHT
                     current.skippedSinceWrong = 0
                 }
             }
@@ -81,8 +82,9 @@ object Exam {
                 appearances = value.appearances,
                 correctCount = value.correctCount,
                 wrongCount = value.wrongCount,
-                needsReview = value.needsReview,
+                needsReview = value.wrongWeightRemaining > 0,
                 skippedSinceWrong = value.skippedSinceWrong,
+                wrongWeightRemaining = value.wrongWeightRemaining,
             )
         }
     }
@@ -107,7 +109,7 @@ object Exam {
                 current.correctCount.toDouble() / current.appearances
             }
             val outcomeWeight = if (current.needsReview) {
-                WRONG_WEIGHT + SKIPPED_WRONG_BONUS * current.skippedSinceWrong
+                current.wrongWeightRemaining + SKIPPED_WRONG_BONUS * current.skippedSinceWrong
             } else {
                 // 累计正确率越高，权重越低；最低保留一半基础权重。
                 1.0 - 0.5 * correctRatio
