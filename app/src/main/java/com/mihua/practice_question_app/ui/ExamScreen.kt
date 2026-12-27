@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -77,6 +78,7 @@ import androidx.compose.ui.unit.sp
 import com.mihua.practice_question_app.data.AppStore
 import com.mihua.practice_question_app.data.ContentBlock
 import com.mihua.practice_question_app.data.Exam
+import com.mihua.practice_question_app.data.ExamQuestionStats
 import com.mihua.practice_question_app.data.ExamRecord
 import com.mihua.practice_question_app.data.ExamSession
 import com.mihua.practice_question_app.data.PracticeState
@@ -185,15 +187,22 @@ internal fun ExamScreen(store: AppStore, controller: ExamController) {
     val byNumber = remember(store) { store.questions.associateBy { it.number } }
     val available = remember(store) { store.questions.groupingBy { it.type }.eachCount() }
     val records by store.examRecords.collectAsState()
+    var showStats by rememberSaveable { mutableStateOf(false) }
     val session = controller.session
     val paper = remember(session, byNumber) { session?.numbers?.mapNotNull { byNumber[it] }.orEmpty() }
 
     when {
+        showStats -> ExamStatsScreen(
+            questions = store.questions,
+            records = records,
+            onBack = { showStats = false },
+        )
         session == null || paper.isEmpty() -> ExamIntro(
             available = available,
             records = records,
             onStart = { controller.start(store.questions, records) },
             onOpenRecord = controller::openRecord,
+            onShowStats = { showStats = true },
         )
         controller.reviewing -> ExamReview(
             store = store,
@@ -226,6 +235,7 @@ private fun ExamIntro(
     records: List<ExamRecord>,
     onStart: () -> Unit,
     onOpenRecord: (ExamRecord) -> Unit,
+    onShowStats: () -> Unit,
 ) {
     Box(
         modifier = Modifier
@@ -241,7 +251,19 @@ private fun ExamIntro(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Text("模拟考试", style = MaterialTheme.typography.headlineSmall)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "模拟考试",
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = onShowStats) {
+                        Icon(Icons.Filled.Insights, contentDescription = "查看抽题统计")
+                    }
+                }
             }
             item {
                 Card(
@@ -262,9 +284,9 @@ private fun ExamIntro(
                             "· 每题 1 分，共 ${Exam.plan().sumOf { it.second }} 分，${Exam.PASS_SCORE} 分及格",
                             fontSize = 15.sp,
                         )
-                        Text("· 选择题保持原始选项顺序，多选题必须全部选对才得分", fontSize = 15.sp)
-                        Text("· 根据历史出现次数与作答结果动态抽题，错题优先、答对降权", fontSize = 15.sp)
-                        Text("· 全部作答并交卷后自动保存考试记录，可随时回顾", fontSize = 15.sp)
+                        Text("· 单选题、多选题选项随机打乱，判断题保持原始顺序", fontSize = 15.sp)
+                        Text("· 按全部历史记录均衡抽题，错题未答对前持续加权", fontSize = 15.sp)
+                        Text("· 多选题必须全部选对才得分，完整交卷后保存考试记录", fontSize = 15.sp)
                     }
                 }
             }
@@ -338,6 +360,126 @@ private fun ExamRecordRow(record: ExamRecord, onClick: () -> Unit) {
 
 private fun formatExamTime(timestamp: Long): String =
     SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(timestamp))
+
+@Composable
+private fun ExamStatsScreen(
+    questions: List<Question>,
+    records: List<ExamRecord>,
+    onBack: () -> Unit,
+) {
+    var selectedType by rememberSaveable { mutableStateOf(Exam.plan().first().first) }
+    val stats = remember(questions, records) { Exam.questionStats(questions, records) }
+    val filtered = remember(questions, selectedType) { questions.filter { it.type == selectedType } }
+    val average = if (filtered.isEmpty()) {
+        0.0
+    } else {
+        filtered.sumOf { stats.getValue(it.number).appearances }.toDouble() / filtered.size
+    }
+    val pendingCount = filtered.count { stats.getValue(it.number).needsReview }
+
+    Scaffold(containerColor = AppBackground) { padding ->
+        Box(
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Column(modifier = Modifier.widthIn(max = 720.dp).fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 4.dp, end = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Filled.ArrowBack, contentDescription = "返回考试首页")
+                    }
+                    Text(
+                        "抽题统计",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("${records.size} 场完整考试", fontSize = 12.sp, color = TextMuted)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Exam.plan().forEach { (type, _) ->
+                        FilterChip(
+                            selected = selectedType == type,
+                            onClick = { selectedType = type },
+                            label = { Text(type) },
+                        )
+                    }
+                }
+                Text(
+                    text = "$selectedType 平均每题抽中 ${String.format(Locale.getDefault(), "%.1f", average)} 次 · 待复习 $pendingCount 题",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    color = TextSecondary,
+                    fontSize = 13.sp,
+                )
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(filtered, key = { it.number }) { question ->
+                        ExamQuestionStatsRow(
+                            number = question.number,
+                            stats = stats.getValue(question.number),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExamQuestionStatsRow(number: Int, stats: ExamQuestionStats) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        border = BorderStroke(1.dp, CardBorder),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("原题号 $number", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "答对 ${stats.correctCount} 次 · 答错 ${stats.wrongCount} 次",
+                    color = TextMuted,
+                    fontSize = 13.sp,
+                )
+                if (stats.needsReview) {
+                    Text(
+                        "待复习 · 答错后已漏抽 ${stats.skippedSinceWrong} 场",
+                        color = Danger,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                }
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = stats.appearances.toString(),
+                    color = Teal,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 24.sp,
+                )
+                Text("抽中次数", color = TextMuted, fontSize = 11.sp)
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

@@ -5,19 +5,27 @@ import org.json.JSONObject
 import java.util.UUID
 import kotlin.random.Random
 
-/** 模拟考试的历史权重组卷、选项顺序与评分。 */
+data class ExamQuestionStats(
+    val appearances: Int = 0,
+    val correctCount: Int = 0,
+    val wrongCount: Int = 0,
+    val needsReview: Boolean = false,
+    val skippedSinceWrong: Int = 0,
+)
+
+/** 模拟考试的全历史权重组卷、选项顺序与评分。 */
 object Exam {
     const val PASS_SCORE = 70
 
-    private const val CORRECT_WEIGHT = 0.35
     private const val WRONG_WEIGHT = 6.0
+    private const val SKIPPED_WRONG_BONUS = 1.5
     private val PLAN = listOf("单选题" to 50, "判断题" to 30, "多选题" to 20)
 
     fun plan(): List<Pair<String, Int>> = PLAN
 
     /**
-     * 每个题型独立加权并无重复抽样。出现次数越少，均衡权重越高；
-     * 最近一次答对降至 0.35 倍，答错升至 6 倍，兼顾长期覆盖与错题重现。
+     * 每个题型独立加权并无重复抽样。累计出现次数低于题型平均值时提高均衡权重；
+     * 普通题按累计正确率降权，待复习错题额外加权，且每漏抽一场继续增加权重。
      */
     fun buildPaper(
         questions: List<Question>,
@@ -30,37 +38,81 @@ object Exam {
         }
     }
 
-    fun questionWeights(questions: List<Question>, records: List<ExamRecord>): Map<Int, Double> {
-        val byNumber = questions.associateBy { it.number }
-        val appearances = mutableMapOf<Int, Int>()
-        val latestOutcomes = mutableMapOf<Int, Boolean>()
+    /** 汇总全部考试记录；错题未再次答对前持续等待加权，漏抽场次不会因换场考试而清零。 */
+    fun questionStats(
+        questions: List<Question>,
+        records: List<ExamRecord>,
+    ): Map<Int, ExamQuestionStats> {
+        data class MutableStats(
+            var appearances: Int = 0,
+            var correctCount: Int = 0,
+            var wrongCount: Int = 0,
+            var needsReview: Boolean = false,
+            var skippedSinceWrong: Int = 0,
+        )
+
+        val stats = questions.associate { it.number to MutableStats() }
         records.sortedWith(
             compareBy<ExamRecord> { it.session.submittedAt }
                 .thenBy { it.session.startedAt }
                 .thenBy { it.session.id },
         ).forEach { record ->
-            record.session.numbers.forEach { number ->
-                val question = byNumber[number] ?: return@forEach
-                appearances[number] = (appearances[number] ?: 0) + 1
-                latestOutcomes[number] = isCorrect(
-                    question,
-                    record.session.selections[number].orEmpty(),
-                )
+            val paperNumbers = record.session.numbers.toSet()
+            questions.forEach { question ->
+                val current = stats.getValue(question.number)
+                if (question.number !in paperNumbers) {
+                    if (current.needsReview) current.skippedSinceWrong++
+                    return@forEach
+                }
+                current.appearances++
+                if (isCorrect(question, record.session.selections[question.number].orEmpty())) {
+                    current.correctCount++
+                    current.needsReview = false
+                    current.skippedSinceWrong = 0
+                } else {
+                    current.wrongCount++
+                    current.needsReview = true
+                    current.skippedSinceWrong = 0
+                }
             }
         }
-        val maxAppearancesByType = questions.groupBy { it.type }.mapValues { (_, typedQuestions) ->
-            typedQuestions.maxOfOrNull { appearances[it.number] ?: 0 } ?: 0
+        return stats.mapValues { (_, value) ->
+            ExamQuestionStats(
+                appearances = value.appearances,
+                correctCount = value.correctCount,
+                wrongCount = value.wrongCount,
+                needsReview = value.needsReview,
+                skippedSinceWrong = value.skippedSinceWrong,
+            )
+        }
+    }
+
+    fun questionWeights(questions: List<Question>, records: List<ExamRecord>): Map<Int, Double> {
+        val stats = questionStats(questions, records)
+        val averageByType = questions.groupBy { it.type }.mapValues { (_, typedQuestions) ->
+            if (typedQuestions.isEmpty()) {
+                0.0
+            } else {
+                typedQuestions.sumOf { stats.getValue(it.number).appearances }.toDouble() / typedQuestions.size
+            }
         }
         return questions.associate { question ->
-            val seen = appearances[question.number] ?: 0
-            val balanceWeight = 1.0 + ((maxAppearancesByType[question.type] ?: 0) - seen)
-            val outcomeWeight = when (latestOutcomes[question.number]) {
-                true -> CORRECT_WEIGHT
-                false -> WRONG_WEIGHT
-                null -> 1.0
+            val current = stats.getValue(question.number)
+            val belowAverage = (averageByType[question.type] ?: 0.0) - current.appearances
+            val catchUp = 1.0 + belowAverage.coerceAtLeast(0.0)
+            val balanceWeight = catchUp * catchUp
+            val correctRatio = if (current.appearances == 0) {
+                0.0
+            } else {
+                current.correctCount.toDouble() / current.appearances
             }
-            // 平方均衡权重加快补齐同题型内的出现次数差距，避免长期偏向部分题目。
-            question.number to balanceWeight * balanceWeight * outcomeWeight
+            val outcomeWeight = if (current.needsReview) {
+                WRONG_WEIGHT + SKIPPED_WRONG_BONUS * current.skippedSinceWrong
+            } else {
+                // 累计正确率越高，权重越低；最低保留一半基础权重。
+                1.0 - 0.5 * correctRatio
+            }
+            question.number to balanceWeight * outcomeWeight
         }
     }
 
@@ -100,9 +152,9 @@ object Exam {
             numbers = paper.map { it.number },
             optionOrders = paper.associate { question ->
                 val options = if (question.isJudgment) {
-                    question.displayOptions.shuffled(random)
-                } else {
                     question.displayOptions
+                } else {
+                    question.displayOptions.shuffled(random)
                 }
                 question.number to options.map { it.key }
             },
