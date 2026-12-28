@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -71,6 +72,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -103,10 +105,12 @@ import com.mihua.practice_question_app.ui.theme.TextPrimary
 import com.mihua.practice_question_app.ui.theme.TextSecondary
 import com.mihua.practice_question_app.ui.theme.Warning
 import com.mihua.practice_question_app.ui.theme.WarningSoft
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * 考试状态放在 HomeShell 这一层，切换底部导航时不会被销毁，可随时切回继续作答。
@@ -117,6 +121,12 @@ internal class ExamController(
     initialIndex: Int = 0,
     initialReviewing: Boolean = false,
     initialViewingHistory: Boolean = false,
+    initialShowingStats: Boolean = false,
+    initialStatsSelectedType: String = Exam.plan().first().first,
+    initialStatsSort: ExamStatsSort = ExamStatsSort.NUMBER,
+    initialStatsAscending: Boolean = true,
+    initialStatsScrollIndex: Int = 0,
+    initialStatsScrollOffset: Int = 0,
 ) {
     var saved by mutableStateOf(initialSaved)
         private set
@@ -125,6 +135,17 @@ internal class ExamController(
     var reviewing by mutableStateOf(initialReviewing)
         private set
     var viewingHistory by mutableStateOf(initialViewingHistory)
+        private set
+    var showingStats by mutableStateOf(initialShowingStats)
+        private set
+    var statsSelectedType by mutableStateOf(initialStatsSelectedType)
+    var statsSort by mutableStateOf(initialStatsSort)
+    var statsAscending by mutableStateOf(initialStatsAscending)
+
+    // 滚动值仅用于恢复，不参与界面重组，避免逐像素滚动时反复重组统计列表。
+    var statsScrollIndex: Int = initialStatsScrollIndex
+        private set
+    var statsScrollOffset: Int = initialStatsScrollOffset
         private set
 
     val session: ExamSession? by derivedStateOf {
@@ -169,22 +190,57 @@ internal class ExamController(
         viewingHistory = true
     }
 
+    fun openStats() {
+        showingStats = true
+    }
+
+    fun closeStats() {
+        showingStats = false
+    }
+
+    fun updateStatsScroll(index: Int, offset: Int) {
+        statsScrollIndex = index
+        statsScrollOffset = offset
+    }
+
     fun returnToIntro() {
         saved = ""
         index = 0
         reviewing = false
         viewingHistory = false
+        showingStats = false
     }
 }
 
 internal val ExamControllerSaver: Saver<ExamController, Any> = listSaver(
-    save = { listOf(it.saved, it.index, it.reviewing, it.viewingHistory) },
+    save = {
+        listOf(
+            it.saved,
+            it.index,
+            it.reviewing,
+            it.viewingHistory,
+            it.showingStats,
+            it.statsSelectedType,
+            it.statsSort.name,
+            it.statsAscending,
+            it.statsScrollIndex,
+            it.statsScrollOffset,
+        )
+    },
     restore = {
         ExamController(
             initialSaved = it[0] as String,
             initialIndex = it[1] as Int,
             initialReviewing = it[2] as Boolean,
             initialViewingHistory = it.getOrNull(3) as? Boolean ?: false,
+            initialShowingStats = it.getOrNull(4) as? Boolean ?: false,
+            initialStatsSelectedType = it.getOrNull(5) as? String ?: Exam.plan().first().first,
+            initialStatsSort = (it.getOrNull(6) as? String)
+                ?.let { name -> ExamStatsSort.entries.firstOrNull { it.name == name } }
+                ?: ExamStatsSort.NUMBER,
+            initialStatsAscending = it.getOrNull(7) as? Boolean ?: true,
+            initialStatsScrollIndex = it.getOrNull(8) as? Int ?: 0,
+            initialStatsScrollOffset = it.getOrNull(9) as? Int ?: 0,
         )
     },
 )
@@ -198,17 +254,17 @@ internal fun ExamScreen(
     val byNumber = remember(store) { store.questions.associateBy { it.number } }
     val available = remember(store) { store.questions.groupingBy { it.type }.eachCount() }
     val records by store.examRecords.collectAsState()
-    var showStats by rememberSaveable { mutableStateOf(false) }
     val session = controller.session
     val paper = remember(session, byNumber) { session?.numbers?.mapNotNull { byNumber[it] }.orEmpty() }
 
     when {
-        showStats -> {
-            BackHandler(onBack = { showStats = false })
+        controller.showingStats -> {
+            BackHandler(onBack = controller::closeStats)
             ExamStatsScreen(
                 store = store,
                 records = records,
-                onBack = { showStats = false },
+                controller = controller,
+                onBack = controller::closeStats,
                 onOpenPractice = onOpenPractice,
             )
         }
@@ -217,7 +273,7 @@ internal fun ExamScreen(
             records = records,
             onStart = { controller.start(store.questions, records) },
             onOpenRecord = controller::openRecord,
-            onShowStats = { showStats = true },
+            onShowStats = controller::openStats,
         )
         controller.reviewing -> {
             BackHandler(onBack = controller::closeReview)
@@ -382,7 +438,7 @@ private fun ExamRecordRow(record: ExamRecord, onClick: () -> Unit) {
 private fun formatExamTime(timestamp: Long): String =
     SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(timestamp))
 
-private enum class ExamStatsSort(val label: String) {
+internal enum class ExamStatsSort(val label: String) {
     NUMBER("原题号"),
     APPEARANCES("抽中次数"),
     CORRECT("答对次数"),
@@ -393,17 +449,37 @@ private enum class ExamStatsSort(val label: String) {
     SKIPPED("漏抽场次"),
 }
 
+internal data class ExamStatsScrollPosition(
+    val index: Int,
+    val offset: Int,
+    val itemCount: Int,
+) {
+    fun targetIndex(newItemCount: Int): Int {
+        if (index <= 0 || itemCount <= 1 || newItemCount <= 1) return 0
+        val oldIndex = index.coerceIn(0, itemCount - 1)
+        val progress = oldIndex.toFloat() / (itemCount - 1)
+        return (progress * (newItemCount - 1)).roundToInt().coerceIn(0, newItemCount - 1)
+    }
+
+    fun targetOffset(newItemCount: Int): Int = if (itemCount == newItemCount) offset else 0
+}
+
 @Composable
 private fun ExamStatsScreen(
     store: AppStore,
     records: List<ExamRecord>,
+    controller: ExamController,
     onBack: () -> Unit,
     onOpenPractice: () -> Unit,
 ) {
     val questions = store.questions
-    var selectedType by rememberSaveable { mutableStateOf(Exam.plan().first().first) }
-    var sort by rememberSaveable { mutableStateOf(ExamStatsSort.NUMBER) }
-    var ascending by rememberSaveable { mutableStateOf(true) }
+    val selectedType = controller.statsSelectedType
+    val sort = controller.statsSort
+    val ascending = controller.statsAscending
+    val listState = remember(controller) {
+        LazyListState(controller.statsScrollIndex, controller.statsScrollOffset)
+    }
+    var pendingScroll by remember { mutableStateOf<ExamStatsScrollPosition?>(null) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var pendingNumber by remember { mutableStateOf<Int?>(null) }
     val stats = remember(questions, records) { Exam.questionStats(questions, records) }
@@ -433,6 +509,28 @@ private fun ExamStatsScreen(
         filtered.sumOf { stats.getValue(it.number).appearances }.toDouble() / filtered.size
     }
     val pendingCount = filtered.count { stats.getValue(it.number).needsReview }
+    val preserveScroll = {
+        pendingScroll = ExamStatsScrollPosition(
+            index = listState.firstVisibleItemIndex,
+            offset = listState.firstVisibleItemScrollOffset,
+            itemCount = sorted.size,
+        )
+    }
+
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { (index, offset) -> controller.updateStatsScroll(index, offset) }
+    }
+    LaunchedEffect(selectedType, sort, ascending) {
+        val position = pendingScroll ?: return@LaunchedEffect
+        if (sorted.isNotEmpty()) {
+            listState.scrollToItem(
+                index = position.targetIndex(sorted.size),
+                scrollOffset = position.targetOffset(sorted.size),
+            )
+        }
+        pendingScroll = null
+    }
 
     Scaffold(containerColor = AppBackground) { padding ->
         Box(
@@ -467,7 +565,12 @@ private fun ExamStatsScreen(
                     (listOf("全部") + Exam.plan().map { it.first }).forEach { type ->
                         FilterChip(
                             selected = selectedType == type,
-                            onClick = { selectedType = type },
+                            onClick = {
+                                if (selectedType != type) {
+                                    preserveScroll()
+                                    controller.statsSelectedType = type
+                                }
+                            },
                             label = { Text(type) },
                         )
                     }
@@ -492,7 +595,10 @@ private fun ExamStatsScreen(
                                 DropdownMenuItem(
                                     text = { Text(option.label) },
                                     onClick = {
-                                        sort = option
+                                        if (sort != option) {
+                                            preserveScroll()
+                                            controller.statsSort = option
+                                        }
                                         sortMenuExpanded = false
                                     },
                                 )
@@ -500,7 +606,12 @@ private fun ExamStatsScreen(
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { ascending = !ascending }) {
+                    TextButton(
+                        onClick = {
+                            preserveScroll()
+                            controller.statsAscending = !ascending
+                        },
+                    ) {
                         Icon(
                             imageVector = if (ascending) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward,
                             contentDescription = null,
@@ -517,6 +628,7 @@ private fun ExamStatsScreen(
                     fontSize = 13.sp,
                 )
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
