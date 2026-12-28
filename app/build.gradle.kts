@@ -14,8 +14,8 @@ android {
         minSdk = 36
         targetSdk = 37
         // 必须高于 Flutter 版 (2.0.1+3)，否则无法覆盖安装
-        versionCode = 16
-        versionName = "2.7.1"
+        versionCode = 17
+        versionName = "2.7.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

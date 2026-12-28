@@ -165,7 +165,11 @@ fun HomeShell(store: AppStore, noteDrafts: NoteDraftController) {
                             onOpen = { index = 0 },
                         )
                         2 -> TagsScreen(store = store, onOpen = { index = 0 })
-                        ExamTab -> ExamScreen(store = store, controller = exam)
+                        ExamTab -> ExamScreen(
+                            store = store,
+                            controller = exam,
+                            onOpenPractice = { index = 0 },
+                        )
                     }
                 }
             }

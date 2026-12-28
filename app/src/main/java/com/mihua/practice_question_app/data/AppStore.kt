@@ -326,6 +326,8 @@ class AppStore(
 
     fun setTag(number: Int, id: String, enabled: Boolean) {
         _state.update { current ->
+            val previousRange = filteredQuestions(current)
+            val previousIndex = previousRange.indexOfFirst { it.number == current.currentNumber }
             val updated = tagsFor(current, number).toMutableSet().apply {
                 if (enabled) add(id) else remove(id)
             }
@@ -334,7 +336,20 @@ class AppStore(
             } else {
                 current.questionTags + (number to updated)
             }
-            current.copy(questionTags = questionTags).ensureCurrentInRange()
+            val updatedState = current.copy(questionTags = questionTags)
+            val updatedRange = filteredQuestions(updatedState)
+            if (updatedRange.isNotEmpty() && updatedRange.none { it.number == current.currentNumber }) {
+                val updatedNumbers = updatedRange.mapTo(mutableSetOf()) { it.number }
+                // 当前题被移出范围时，优先进入原范围的下一题；末尾被移除时回退到最近的上一题。
+                val nextNumber = previousRange.drop(previousIndex + 1)
+                    .firstOrNull { it.number in updatedNumbers }?.number
+                    ?: previousRange.take(previousIndex.coerceAtLeast(0)).asReversed()
+                        .firstOrNull { it.number in updatedNumbers }?.number
+                    ?: updatedRange.first().number
+                updatedState.copy(currentNumber = nextNumber)
+            } else {
+                updatedState
+            }
         }
         touch(export = true)
     }

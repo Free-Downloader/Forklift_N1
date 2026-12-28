@@ -1,5 +1,6 @@
 package com.mihua.practice_question_app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,13 +31,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -83,6 +89,7 @@ import com.mihua.practice_question_app.data.ExamRecord
 import com.mihua.practice_question_app.data.ExamSession
 import com.mihua.practice_question_app.data.PracticeState
 import com.mihua.practice_question_app.data.Question
+import com.mihua.practice_question_app.data.QuestionFilter
 import com.mihua.practice_question_app.ui.theme.AppBackground
 import com.mihua.practice_question_app.ui.theme.CardBorder
 import com.mihua.practice_question_app.ui.theme.ChipFill
@@ -183,7 +190,11 @@ internal val ExamControllerSaver: Saver<ExamController, Any> = listSaver(
 )
 
 @Composable
-internal fun ExamScreen(store: AppStore, controller: ExamController) {
+internal fun ExamScreen(
+    store: AppStore,
+    controller: ExamController,
+    onOpenPractice: () -> Unit,
+) {
     val byNumber = remember(store) { store.questions.associateBy { it.number } }
     val available = remember(store) { store.questions.groupingBy { it.type }.eachCount() }
     val records by store.examRecords.collectAsState()
@@ -192,11 +203,15 @@ internal fun ExamScreen(store: AppStore, controller: ExamController) {
     val paper = remember(session, byNumber) { session?.numbers?.mapNotNull { byNumber[it] }.orEmpty() }
 
     when {
-        showStats -> ExamStatsScreen(
-            questions = store.questions,
-            records = records,
-            onBack = { showStats = false },
-        )
+        showStats -> {
+            BackHandler(onBack = { showStats = false })
+            ExamStatsScreen(
+                store = store,
+                records = records,
+                onBack = { showStats = false },
+                onOpenPractice = onOpenPractice,
+            )
+        }
         session == null || paper.isEmpty() -> ExamIntro(
             available = available,
             records = records,
@@ -204,20 +219,26 @@ internal fun ExamScreen(store: AppStore, controller: ExamController) {
             onOpenRecord = controller::openRecord,
             onShowStats = { showStats = true },
         )
-        controller.reviewing -> ExamReview(
-            store = store,
-            paper = paper,
-            session = session,
-            onBack = controller::closeReview,
-        )
-        session.submitted -> ExamResult(
-            paper = paper,
-            session = session,
-            onReview = controller::openReview,
-            onRetake = { controller.start(store.questions, records) },
-            onBack = controller::returnToIntro,
-            backLabel = if (controller.viewingHistory) "返回考试记录" else "返回考试首页",
-        )
+        controller.reviewing -> {
+            BackHandler(onBack = controller::closeReview)
+            ExamReview(
+                store = store,
+                paper = paper,
+                session = session,
+                onBack = controller::closeReview,
+            )
+        }
+        session.submitted -> {
+            BackHandler(onBack = controller::returnToIntro)
+            ExamResult(
+                paper = paper,
+                session = session,
+                onReview = controller::openReview,
+                onRetake = { controller.start(store.questions, records) },
+                onBack = controller::returnToIntro,
+                backLabel = if (controller.viewingHistory) "返回考试记录" else "返回考试首页",
+            )
+        }
         else -> ExamAnswering(
             paper = paper,
             session = session,
@@ -361,15 +382,51 @@ private fun ExamRecordRow(record: ExamRecord, onClick: () -> Unit) {
 private fun formatExamTime(timestamp: Long): String =
     SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(timestamp))
 
+private enum class ExamStatsSort(val label: String) {
+    NUMBER("原题号"),
+    APPEARANCES("抽中次数"),
+    CORRECT("答对次数"),
+    WRONG("答错次数"),
+    CORRECT_RATE("正确率"),
+    WEIGHT("最终权重"),
+    WRONG_WEIGHT("待复习加权"),
+    SKIPPED("漏抽场次"),
+}
+
 @Composable
 private fun ExamStatsScreen(
-    questions: List<Question>,
+    store: AppStore,
     records: List<ExamRecord>,
     onBack: () -> Unit,
+    onOpenPractice: () -> Unit,
 ) {
+    val questions = store.questions
     var selectedType by rememberSaveable { mutableStateOf(Exam.plan().first().first) }
+    var sort by rememberSaveable { mutableStateOf(ExamStatsSort.NUMBER) }
+    var ascending by rememberSaveable { mutableStateOf(true) }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    var pendingNumber by remember { mutableStateOf<Int?>(null) }
     val stats = remember(questions, records) { Exam.questionStats(questions, records) }
-    val filtered = remember(questions, selectedType) { questions.filter { it.type == selectedType } }
+    val weights = remember(questions, records) { Exam.questionWeights(questions, records) }
+    val filtered = remember(questions, selectedType) {
+        if (selectedType == "全部") questions else questions.filter { it.type == selectedType }
+    }
+    val sorted = remember(filtered, stats, weights, sort, ascending) {
+        val comparator: Comparator<Question> = when (sort) {
+            ExamStatsSort.NUMBER -> compareBy { it.number }
+            ExamStatsSort.APPEARANCES -> compareBy { stats.getValue(it.number).appearances }
+            ExamStatsSort.CORRECT -> compareBy { stats.getValue(it.number).correctCount }
+            ExamStatsSort.WRONG -> compareBy { stats.getValue(it.number).wrongCount }
+            ExamStatsSort.CORRECT_RATE -> compareBy {
+                val current = stats.getValue(it.number)
+                if (current.appearances == 0) 0.0 else current.correctCount.toDouble() / current.appearances
+            }
+            ExamStatsSort.WEIGHT -> compareBy { weights.getValue(it.number) }
+            ExamStatsSort.WRONG_WEIGHT -> compareBy { stats.getValue(it.number).wrongWeightRemaining }
+            ExamStatsSort.SKIPPED -> compareBy { stats.getValue(it.number).skippedSinceWrong }
+        }
+        filtered.sortedWith(if (ascending) comparator else comparator.reversed())
+    }
     val average = if (filtered.isEmpty()) {
         0.0
     } else {
@@ -407,7 +464,7 @@ private fun ExamStatsScreen(
                         .padding(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Exam.plan().forEach { (type, _) ->
+                    (listOf("全部") + Exam.plan().map { it.first }).forEach { type ->
                         FilterChip(
                             selected = selectedType == type,
                             onClick = { selectedType = type },
@@ -415,8 +472,46 @@ private fun ExamStatsScreen(
                         )
                     }
                 }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("排序", color = TextSecondary, fontSize = 13.sp)
+                    Box {
+                        TextButton(onClick = { sortMenuExpanded = true }) {
+                            Text(sort.label)
+                            Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+                        }
+                        DropdownMenu(
+                            expanded = sortMenuExpanded,
+                            onDismissRequest = { sortMenuExpanded = false },
+                        ) {
+                            ExamStatsSort.entries.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option.label) },
+                                    onClick = {
+                                        sort = option
+                                        sortMenuExpanded = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { ascending = !ascending }) {
+                        Icon(
+                            imageVector = if (ascending) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (ascending) "升序" else "降序")
+                    }
+                }
                 Text(
-                    text = "$selectedType 平均每题抽中 ${String.format(Locale.getDefault(), "%.1f", average)} 次 · 待复习 $pendingCount 题",
+                    text = "${if (selectedType == "全部") "全部题目" else selectedType} 平均每题抽中 ${String.format(Locale.getDefault(), "%.1f", average)} 次 · 待复习 $pendingCount 题",
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     color = TextSecondary,
                     fontSize = 13.sp,
@@ -426,22 +521,60 @@ private fun ExamStatsScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(filtered, key = { it.number }) { question ->
+                    items(sorted, key = { it.number }) { question ->
                         ExamQuestionStatsRow(
                             number = question.number,
                             stats = stats.getValue(question.number),
+                            weight = weights.getValue(question.number),
+                            onClick = {
+                                val current = store.state.value
+                                if (store.filteredQuestions(current).any { it.number == question.number }) {
+                                    store.setCurrent(question.number)
+                                    onOpenPractice()
+                                } else {
+                                    pendingNumber = question.number
+                                }
+                            },
                         )
                     }
                 }
             }
         }
     }
+
+    pendingNumber?.let { number ->
+        AlertDialog(
+            onDismissRequest = { pendingNumber = null },
+            title = { Text("题目不在当前范围内") },
+            text = { Text("原题号 $number 不在当前刷题范围内。是否将题目范围重置为全部题目，并跳转到该题？") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        store.setFilterExpression(QuestionFilter.all())
+                        store.setCurrent(number)
+                        pendingNumber = null
+                        onOpenPractice()
+                    },
+                ) { Text("重置并跳转") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingNumber = null }) { Text("取消") }
+            },
+        )
+    }
 }
 
 @Composable
-private fun ExamQuestionStatsRow(number: Int, stats: ExamQuestionStats) {
+private fun ExamQuestionStatsRow(
+    number: Int,
+    stats: ExamQuestionStats,
+    weight: Double,
+    onClick: () -> Unit,
+) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
         border = BorderStroke(1.dp, CardBorder),
@@ -459,23 +592,30 @@ private fun ExamQuestionStatsRow(number: Int, stats: ExamQuestionStats) {
                     color = TextMuted,
                     fontSize = 13.sp,
                 )
+                Text(
+                    "抽中 ${stats.appearances} 次 · 漏抽 ${stats.skippedSinceWrong} 场",
+                    color = TextMuted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 3.dp),
+                )
                 if (stats.needsReview) {
                     Text(
-                        "待复习 · 剩余加权 ${stats.wrongWeightRemaining} · 漏抽 ${stats.skippedSinceWrong} 场",
+                        "待复习 · 剩余加权 ${stats.wrongWeightRemaining}",
                         color = Danger,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(top = 3.dp),
                     )
                 }
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.width(12.dp))
+            Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = stats.appearances.toString(),
+                    text = String.format(Locale.getDefault(), "%.4f", weight),
                     color = Teal,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 24.sp,
+                    fontSize = 20.sp,
                 )
-                Text("抽中次数", color = TextMuted, fontSize = 11.sp)
+                Text("最终权重", color = TextMuted, fontSize = 11.sp)
             }
         }
     }
