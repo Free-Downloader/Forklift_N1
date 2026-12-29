@@ -1,12 +1,8 @@
 *.iml
 .gradle
 /local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
+/.idea/
+/.qoder/
 .DS_Store
 /build
 /captures
@@ -15,3 +11,11 @@
 local.properties
 /.tools
 /apk/*.apk
+
+# 仅跟踪编译、打包完整 APK 所需的项目文件
+/Agent.md
+/state/
+/tools/
+/*.docx
+/app/src/test/
+/app/src/androidTest/
