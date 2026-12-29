@@ -14,8 +14,8 @@
 
 ## 安装与使用
 
-1. 打开项目的 **Releases** 页面。
-2. 下载已经编译好的 APK 文件。
+1. 打开项目的 [Releases](https://github.com/Free-Downloader/Forklift_N1/releases) 页面，或查看 [v2.7.3 版本说明](https://github.com/Free-Downloader/Forklift_N1/releases/tag/v2.7.3)。
+2. 直接下载 [Forklift_N1_v2.7.3.apk](https://github.com/Free-Downloader/Forklift_N1/releases/download/v2.7.3/Forklift_N1_v2.7.3.apk)。
 3. 在 Android 手机上安装并打开应用。
 
 本软件纯绿色开源。由于手机系统的安装策略越来越封闭，安装时可能出现病毒提示或 ICP 备案提示；请确认安装包来自本项目的 Releases 页面后再继续安装。
